@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_description">SMAPIX by Dszsu · 基于 SMAPI Launcher (NRTnarathip)</string>
+    <string name="app_description">基于 LSPosed 的 SMAPI 加载器</string>
 
     <string name="tab_home_nav">主页</string>
     <string name="tab_mods_title">模组</string>
@@ -146,9 +146,6 @@
     <string name="logs_filter_debug">调试</string>
     <string name="logs_filter_trace">追踪</string>
     <string name="logs_filter_empty">当前筛选级别下没有匹配的日志行。</string>
-    <plurals name="logs_truncated_banner">
-        <item quantity="other">仅预览最新 %1$d 行匹配日志（复制/上传仍使用完整日志文件）。</item>
-    </plurals>
     <string name="log_share_title_uploaded">SMAPI 日志已上传</string>
     <string name="log_share_title_reused">已复用上次分享链接</string>
     <string name="log_share_summary_reused">日志内容自上次上传以来无变化，已复用链接：\n%1$s</string>
@@ -164,6 +161,7 @@
     <string name="btn_format_json">格式化 JSON</string>
     <string name="config_loading_files">正在读取模组 JSON 文件…</string>
     <string name="config_loading_content">正在读取文件内容…</string>
+    <string name="config_parsing">正在解析 JSON…</string>
     <string name="config_no_json_files">该模组目录下未找到 .json 文件。</string>
     <string name="config_file_label">JSON 文件</string>
     <string name="config_file_meta">%1$s · %2$s</string>
@@ -171,6 +169,10 @@
     <string name="config_mode_raw">源码 JSON</string>
     <string name="config_raw_label">JSON 内容</string>
     <string name="config_form_raw_tip">提示：如需直接增删字段键，请切换到「源码 JSON」。</string>
+    <plurals name="config_raw_block_edit_hint">
+        <item quantity="other">大文件（%1$s）已拆分为 %2$d 个可编辑分段以保持流畅编辑。</item>
+    </plurals>
+    <string name="config_raw_block_label">第 %1$d / %2$d 段</string>
     <string name="config_invalid_json_fallback_raw">未能解析为结构化表单，已切换至源码 JSON 模式。</string>
     <string name="config_invalid_json_syntax">JSON 语法有误，请修正后再切换或保存。</string>
     <string name="config_invalid_number_hint">数字格式无效</string>
@@ -196,7 +198,7 @@
     <string name="err_delete_mod_failed">删除失败</string>
     <string name="err_operation_failed_detail">操作失败 (exit=%1$d)</string>
     <string name="err_config_file_not_found">配置文件不存在</string>
-    <string name="err_config_file_too_large">文件超过 1 MB 上限，暂不支持应用内直接编辑</string>
+    <string name="err_config_file_too_large">文件超过 8 MB 上限，暂不支持应用内直接编辑</string>
     <string name="err_save_config_failed">保存配置文件失败 (exit=%1$d)</string>
     <string name="err_log_file_not_found">日志文件尚未生成</string>
     <string name="err_read_log_failed">读取日志文件失败</string>

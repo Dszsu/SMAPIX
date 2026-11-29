@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -28,9 +29,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +49,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
@@ -55,9 +60,12 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -131,7 +139,6 @@ private sealed interface UpdateUiState {
     data class Resolved(val result: ReleaseCheckResult) : UpdateUiState
 }
 
-private const val MAX_DISPLAY_LOG_LINES = 800
 private const val UI_PREFS_NAME = "smapix_ui_prefs"
 private const val KEY_MOD_SORT_MODE = "mod_sort_mode_v2"
 private const val KEY_MOD_SORT_DESC = "mod_sort_desc_v2"
@@ -820,6 +827,7 @@ private fun SmapixAppScreen(
                     scrollBehavior = logsScroll,
                     contentPadding = contentPadding,
                     rootState = rootState,
+                    refreshTick = refreshTick,
                     logUploading = logUploading,
                     uploadedLogResult = uploadedLogResult,
                     onRequestRoot = onRequestRoot,
@@ -1501,6 +1509,7 @@ private fun LogsTabContent(
     scrollBehavior: top.yukonga.miuix.kmp.basic.ScrollBehavior,
     contentPadding: PaddingValues,
     rootState: RootStardewState?,
+    refreshTick: Int,
     logUploading: Boolean,
     uploadedLogResult: LogUploadResult?,
     onRequestRoot: () -> Unit,
@@ -1511,18 +1520,40 @@ private fun LogsTabContent(
     onOpenUrl: (String) -> Unit,
     onRefresh: () -> Unit
 ) {
+    val context = LocalContext.current
     val hasRoot = rootState?.hasRoot == true
     var source by rememberSaveable { mutableStateOf(LogSource.Smapi) }
     var filterOption by rememberSaveable { mutableStateOf(LogFilterOption.All) }
     val sourceLabel = stringResource(source.labelRes)
 
-    val activeLogText = when (source) {
+    val tailLogText = when (source) {
         LogSource.Smapi -> rootState?.latestLog
         LogSource.Bootstrap -> rootState?.bootstrapLog
     }
+    var fullLogText by remember(source, refreshTick, hasRoot) { mutableStateOf<String?>(null) }
+    LaunchedEffect(source, refreshTick, hasRoot) {
+        fullLogText = if (hasRoot) {
+            withContext(Dispatchers.IO) {
+                SmapiPackageHelper.readFullLogFile(context, isBootstrap = source == LogSource.Bootstrap)
+                    .getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+            }
+        } else {
+            null
+        }
+    }
 
-    val parsedLines = remember(activeLogText) {
-        LogParser.parseLines(activeLogText)
+    val activeLogText = fullLogText ?: tailLogText
+
+    var parsedLines by remember { mutableStateOf<List<ParsedLogLine>>(emptyList()) }
+    LaunchedEffect(activeLogText) {
+        parsedLines = if (activeLogText.isNullOrEmpty()) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                LogParser.parseLines(activeLogText)
+            }
+        }
     }
 
     val severityCounts = remember(parsedLines) {
@@ -1535,10 +1566,13 @@ private fun LogsTabContent(
         else parsedLines.filter { it.severity == targetSeverity }
     }
 
-    val isTruncatedPreview = matchingLines.size > MAX_DISPLAY_LOG_LINES
-    val displayLines = remember(matchingLines, isTruncatedPreview) {
-        if (isTruncatedPreview) matchingLines.takeLast(MAX_DISPLAY_LOG_LINES) else matchingLines
-    }
+    val logChunks = remember(matchingLines) { matchingLines.chunked(25) }
+    val surfaceColor = CardDefaults.defaultColors().color
+    val errorColor = MiuixTheme.colorScheme.error
+    val warnColor = Color(0xFFD97706)
+    val infoColor = MiuixTheme.colorScheme.primary
+    val debugTraceColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    val otherColor = MiuixTheme.colorScheme.onSurfaceContainerVariant
 
     LazyColumn(
         state = listState,
@@ -1546,12 +1580,13 @@ private fun LogsTabContent(
             .fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection)
             .overScrollVertical(),
-        contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = contentPadding
     ) {
         item(key = "logs-controls") {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
                 insideMargin = PaddingValues(14.dp)
             ) {
                 Row(
@@ -1699,14 +1734,18 @@ private fun LogsTabContent(
                     insideMargin = PaddingValues(16.dp)
                 ) {
                     Text(
-                        text = stringResource(R.string.logs_empty, sourceLabel),
+                        text = if (!activeLogText.isNullOrBlank()) {
+                            stringResource(R.string.logs_loading)
+                        } else {
+                            stringResource(R.string.logs_empty, sourceLabel)
+                        },
                         fontSize = 13.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
                 }
             }
 
-            displayLines.isEmpty() -> item(key = "logs-filter-empty") {
+            matchingLines.isEmpty() -> item(key = "logs-filter-empty") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     insideMargin = PaddingValues(16.dp)
@@ -1719,42 +1758,59 @@ private fun LogsTabContent(
                 }
             }
 
-            else -> item(key = "logs-body") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    insideMargin = PaddingValues(14.dp)
+            else -> itemsIndexed(
+                items = logChunks,
+                key = { idx, _ -> "logs-chunk-$idx" }
+            ) { chunkIdx, chunk ->
+                val chunkShape: Shape = when {
+                    logChunks.size <= 1 -> RoundedCornerShape(16.dp)
+                    chunkIdx == 0 -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                    chunkIdx == logChunks.lastIndex -> RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
+                    else -> RectangleShape
+                }
+                val chunkAnnotated = remember(
+                    chunk,
+                    errorColor,
+                    warnColor,
+                    infoColor,
+                    debugTraceColor,
+                    otherColor
                 ) {
-                    if (isTruncatedPreview) {
-                        Text(
-                            text = pluralStringResource(
-                                R.plurals.logs_truncated_banner,
-                                MAX_DISPLAY_LOG_LINES,
-                                MAX_DISPLAY_LOG_LINES
-                            ),
-                            fontSize = 11.sp,
-                            color = MiuixTheme.colorScheme.primary,
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        )
-                    }
-                    SelectionContainer {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            displayLines.forEach { entry ->
-                                val lineColor = when (entry.severity) {
-                                    LogSeverity.Error -> MiuixTheme.colorScheme.error
-                                    LogSeverity.Warn -> Color(0xFFD97706)
-                                    LogSeverity.Info -> MiuixTheme.colorScheme.primary
-                                    LogSeverity.Debug, LogSeverity.Trace -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                    LogSeverity.Other -> MiuixTheme.colorScheme.onSurfaceContainerVariant
-                                }
-                                Text(
-                                    text = entry.text.ifEmpty { " " },
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = lineColor
-                                )
+                    buildAnnotatedString {
+                        chunk.forEachIndexed { lineIdx, entry ->
+                            if (lineIdx > 0) append('\n')
+                            val lineColor = when (entry.severity) {
+                                LogSeverity.Error -> errorColor
+                                LogSeverity.Warn -> warnColor
+                                LogSeverity.Info -> infoColor
+                                LogSeverity.Debug, LogSeverity.Trace -> debugTraceColor
+                                LogSeverity.Other -> otherColor
+                            }
+                            withStyle(SpanStyle(color = lineColor)) {
+                                append(entry.text.ifEmpty { " " })
                             }
                         }
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(chunkShape)
+                        .background(surfaceColor)
+                        .padding(
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = if (chunkIdx == 0) 14.dp else 1.dp,
+                            bottom = if (chunkIdx == logChunks.lastIndex) 14.dp else 1.dp
+                        )
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = chunkAnnotated,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
                     }
                 }
             }

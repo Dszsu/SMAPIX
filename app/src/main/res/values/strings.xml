@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">SMAPIX</string>
-    <string name="app_description">SMAPIX by Dszsu · Base: SMAPI Launcher (NRTnarathip)</string>
+    <string name="app_description">LSPosed-based SMAPI loader</string>
 
     <string name="tab_home_title" translatable="false">SMAPIX</string>
     <string name="tab_home_nav">Home</string>
@@ -151,10 +151,6 @@
     <string name="logs_filter_debug">Debug</string>
     <string name="logs_filter_trace">Trace</string>
     <string name="logs_filter_empty">No log lines match the selected severity filter.</string>
-    <plurals name="logs_truncated_banner">
-        <item quantity="one">Showing latest %1$d matching line (Copy / Upload uses full log).</item>
-        <item quantity="other">Showing latest %1$d matching lines (Copy / Upload uses full log).</item>
-    </plurals>
     <string name="log_share_title_uploaded">SMAPI Log Uploaded</string>
     <string name="log_share_title_reused">Cached SMAPI Log Link</string>
     <string name="log_share_summary_reused">Log unchanged since last upload; reused existing link:\n%1$s</string>
@@ -170,6 +166,7 @@
     <string name="btn_format_json">Format JSON</string>
     <string name="config_loading_files">Loading mod JSON files…</string>
     <string name="config_loading_content">Loading file content…</string>
+    <string name="config_parsing">Parsing JSON…</string>
     <string name="config_no_json_files">No .json files found in this mod folder.</string>
     <string name="config_file_label">JSON File</string>
     <string name="config_file_meta">%1$s · %2$s</string>
@@ -177,6 +174,11 @@
     <string name="config_mode_raw">Raw JSON</string>
     <string name="config_raw_label">JSON Content</string>
     <string name="config_form_raw_tip">Tip: Switch to Raw JSON to add or remove keys directly.</string>
+    <plurals name="config_raw_block_edit_hint">
+        <item quantity="one">Large file (%1$s) is split into %2$d editable block for smooth editing.</item>
+        <item quantity="other">Large file (%1$s) is split into %2$d editable blocks for smooth editing.</item>
+    </plurals>
+    <string name="config_raw_block_label">Block %1$d / %2$d</string>
     <string name="config_invalid_json_fallback_raw">Could not parse into structured tree; switched to Raw JSON.</string>
     <string name="config_invalid_json_syntax">Invalid JSON syntax. Fix errors before switching or saving.</string>
     <string name="config_invalid_number_hint">Invalid number format</string>
@@ -203,7 +205,7 @@
     <string name="err_delete_mod_failed">Delete failed</string>
     <string name="err_operation_failed_detail">Operation failed (exit=%1$d)</string>
     <string name="err_config_file_not_found">Config file does not exist</string>
-    <string name="err_config_file_too_large">File exceeds 1 MB limit for in-app editing</string>
+    <string name="err_config_file_too_large">File exceeds 8 MB limit for in-app editing</string>
     <string name="err_save_config_failed">Failed to save config file (exit=%1$d)</string>
     <string name="err_log_file_not_found">Log file does not exist yet</string>
     <string name="err_read_log_failed">Failed to read log file</string>

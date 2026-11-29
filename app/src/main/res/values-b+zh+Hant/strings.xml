@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_description">SMAPIX by Dszsu · 基於 SMAPI Launcher (NRTnarathip)</string>
+    <string name="app_description">基於 LSPosed 的 SMAPI 載入器</string>
 
     <string name="tab_home_nav">主頁</string>
     <string name="tab_mods_title">模組</string>
@@ -146,9 +146,6 @@
     <string name="logs_filter_debug">偵錯</string>
     <string name="logs_filter_trace">追蹤</string>
     <string name="logs_filter_empty">目前篩選層級下沒有符合的日誌行。</string>
-    <plurals name="logs_truncated_banner">
-        <item quantity="other">僅預覽最新 %1$d 行符合日誌（複製／上傳仍使用完整日誌檔）。</item>
-    </plurals>
     <string name="log_share_title_uploaded">SMAPI 日誌已上傳</string>
     <string name="log_share_title_reused">已重複使用上次分享連結</string>
     <string name="log_share_summary_reused">日誌內容自上次上傳以來無變更，已沿用連結：\n%1$s</string>
@@ -164,6 +161,7 @@
     <string name="btn_format_json">格式化 JSON</string>
     <string name="config_loading_files">正在讀取模組 JSON 檔案…</string>
     <string name="config_loading_content">正在讀取檔案內容…</string>
+    <string name="config_parsing">正在解析 JSON…</string>
     <string name="config_no_json_files">此模組目錄下未找到 .json 檔案。</string>
     <string name="config_file_label">JSON 檔案</string>
     <string name="config_file_meta">%1$s · %2$s</string>
@@ -171,6 +169,10 @@
     <string name="config_mode_raw">原始 JSON</string>
     <string name="config_raw_label">JSON 內容</string>
     <string name="config_form_raw_tip">提示：如需直接新增或刪除鍵值，請切換至「原始 JSON」。</string>
+    <plurals name="config_raw_block_edit_hint">
+        <item quantity="other">大檔案（%1$s）已拆分為 %2$d 個可編輯區段以保持流暢編輯。</item>
+    </plurals>
+    <string name="config_raw_block_label">第 %1$d / %2$d 段</string>
     <string name="config_invalid_json_fallback_raw">無法解析為結構化表單，已切換至原始 JSON 模式。</string>
     <string name="config_invalid_json_syntax">JSON 語法有誤，請修正後再切換或儲存。</string>
     <string name="config_invalid_number_hint">數字格式無效</string>
@@ -196,7 +198,7 @@
     <string name="err_delete_mod_failed">刪除失敗</string>
     <string name="err_operation_failed_detail">操作失敗 (exit=%1$d)</string>
     <string name="err_config_file_not_found">設定檔不存在</string>
-    <string name="err_config_file_too_large">檔案超過 1 MB 上限，暫不支援應用內直接編輯</string>
+    <string name="err_config_file_too_large">檔案超過 8 MB 上限，暫不支援應用內直接編輯</string>
     <string name="err_save_config_failed">儲存設定檔失敗 (exit=%1$d)</string>
     <string name="err_log_file_not_found">日誌檔案尚未產生</string>
     <string name="err_read_log_failed">讀取日誌檔案失敗</string>

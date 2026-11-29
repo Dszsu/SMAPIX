@@ -89,7 +89,7 @@ object SmapiPackageHelper {
     private const val MARKER_SMAPI_LOG = "___SMAPIX_SMAPI_LOG___"
     private const val MARKER_BOOT_LOG = "___SMAPIX_BOOT_LOG___"
     private const val MARKER_SMAPI_META = "___SMAPIX_SMAPI_META___"
-    private const val MAX_EDITABLE_JSON_BYTES = 1_048_576L
+    internal const val MAX_EDITABLE_JSON_BYTES = 8_388_608L
 
     private val suFlagLock = Any()
 
@@ -334,7 +334,7 @@ object SmapiPackageHelper {
             append("if [ -e $dstQ ]; then exit 3; fi; ")
             append("mv $srcQ $dstQ")
         }
-        val res = runSuCommandDetailed(script, timeoutMs = 5000, context = context)
+        val res = runSuCommandDetailed(script, timeoutMs = 12000, context = context)
         check(res.exitCode == 0) {
             when (res.exitCode) {
                 2 -> context.getString(R.string.err_mod_folder_not_found)
@@ -496,7 +496,7 @@ object SmapiPackageHelper {
             append($$"printf '%s\\t%s\\n' \"$sz\" \"$f\"; ")
             append("done")
         }
-        val res = runSuCommandDetailed(script, timeoutMs = 5000, context = context)
+        val res = runSuCommandDetailed(script, timeoutMs = 12000, context = context)
         check(res.exitCode == 0) {
             when (res.exitCode) {
                 2 -> context.getString(R.string.err_mod_folder_not_found)
@@ -522,9 +522,12 @@ object SmapiPackageHelper {
             }
             .sortedWith(
                 compareBy<ModJsonFileEntry> { entry ->
+                    val overLimit = entry.sizeBytes > MAX_EDITABLE_JSON_BYTES
                     when {
+                        overLimit -> 4
                         entry.relativePath.equals("config.json", ignoreCase = true) -> 0
                         entry.relativePath.equals("manifest.json", ignoreCase = true) -> 2
+                        entry.relativePath.equals("content.json", ignoreCase = true) -> 3
                         else -> 1
                     }
                 }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.relativePath }
@@ -542,7 +545,7 @@ object SmapiPackageHelper {
             append($$"if [ \"$sz\" -gt $$MAX_EDITABLE_JSON_BYTES ]; then exit 3; fi; ")
             append("cat $fileQ")
         }
-        val res = runSuCommandDetailed(script, timeoutMs = 5000, context = context)
+        val res = runSuCommandDetailed(script, timeoutMs = 12000, context = context)
         check(res.exitCode == 0) {
             when (res.exitCode) {
                 2 -> context.getString(R.string.err_config_file_not_found)
@@ -581,7 +584,7 @@ object SmapiPackageHelper {
                 append("chmod 0660 $realDstQ 2>/dev/null || true; ")
                 append("fi")
             }
-            val res = runSuCommandDetailed(script, timeoutMs = 5000, context = context)
+            val res = runSuCommandDetailed(script, timeoutMs = 12000, context = context)
             check(res.exitCode == 0) {
                 res.stderr.ifBlank { context.getString(R.string.err_save_config_failed, res.exitCode) }
             }
