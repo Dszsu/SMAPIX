@@ -34,3 +34,8 @@ captures/
 *.log
 .DS_Store
 Thumbs.db
+
+# Generated runtime assets (rebuilt via tools/build_assets.ps1)
+app/src/main/assets/bcl.zip
+app/src/main/assets/bootstrap/
+app/src/main/assets/native/

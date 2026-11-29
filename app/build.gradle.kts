@@ -71,6 +71,40 @@ android {
     }
 }
 
+val stageManagedAssets = tasks.register<Exec>("stageManagedAssets") {
+    group = "build"
+    description = "Restores StageAssets NuGet packages, builds SMAPI.LspBootstrap, and stages runtime assets."
+    val isWindows = System.getProperty("os.name").lowercase().contains("win")
+    val scriptFile = rootProject.file("tools/build_assets.ps1")
+    inputs.files(
+        fileTree(rootProject.file("managed/SMAPI.LspBootstrap")) {
+            include("**/*.cs", "*.csproj")
+        },
+        fileTree(rootProject.file("managed/AssemblyStore")) {
+            include("**/*.cs", "*.csproj")
+        },
+        fileTree(rootProject.file("managed/SharedLibs")) {
+            include("*.dll")
+        },
+        rootProject.file("tools/StageAssets/StageAssets.csproj"),
+        scriptFile
+    )
+    outputs.file(file("src/main/assets/bcl.zip"))
+    outputs.dir(file("src/main/assets/bootstrap"))
+    outputs.file(file("src/main/assets/native/arm64-v8a/libSkiaSharp.so"))
+
+    workingDir = rootProject.projectDir
+    if (isWindows) {
+        commandLine("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptFile.absolutePath)
+    } else {
+        commandLine("pwsh", "-NoProfile", "-File", scriptFile.absolutePath)
+    }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn(stageManagedAssets)
+}
+
 dependencies {
     compileOnly(libs.libxposed.api)
     implementation(libs.libxposed.service)
