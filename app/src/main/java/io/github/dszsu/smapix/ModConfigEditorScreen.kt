@@ -35,7 +35,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -86,6 +88,8 @@ fun ModConfigEditorScreen(
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val scrollBehavior = MiuixScrollBehavior()
     val tabRowListState = rememberLazyListState()
@@ -159,6 +163,8 @@ fun ModConfigEditorScreen(
 
     fun requestExit() {
         if (saving) return
+        keyboardController?.hide()
+        focusManager.clearFocus()
         if (dirty) {
             showDiscardExitDialog = true
         } else {
@@ -166,7 +172,7 @@ fun ModConfigEditorScreen(
         }
     }
 
-    BackHandler(enabled = true) {
+    BackHandler(enabled = !showDiscardExitDialog && pendingFileSwitchIndex == null) {
         requestExit()
     }
 
@@ -471,72 +477,72 @@ fun ModConfigEditorScreen(
                     }
                 }
             }
-        }
-    }
 
-    OverlayDialog(
-        show = showDiscardExitDialog,
-        title = stringResource(R.string.config_discard_title),
-        summary = stringResource(R.string.config_discard_summary),
-        onDismissRequest = { showDiscardExitDialog = false }
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            TextButton(
-                text = stringResource(R.string.btn_cancel),
-                onClick = { showDiscardExitDialog = false },
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.textButtonColors()
-            )
-            TextButton(
-                text = stringResource(R.string.btn_discard),
-                onClick = {
-                    showDiscardExitDialog = false
-                    onClose(savedAny)
-                },
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.textButtonColors(
-                    color = MiuixTheme.colorScheme.error,
-                    textColor = MiuixTheme.colorScheme.onError
-                )
-            )
-        }
-    }
+            OverlayDialog(
+                show = showDiscardExitDialog,
+                title = stringResource(R.string.config_discard_title),
+                summary = stringResource(R.string.config_discard_summary),
+                onDismissRequest = { showDiscardExitDialog = false }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        text = stringResource(R.string.btn_cancel),
+                        onClick = { showDiscardExitDialog = false },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColors()
+                    )
+                    TextButton(
+                        text = stringResource(R.string.btn_discard),
+                        onClick = {
+                            showDiscardExitDialog = false
+                            onClose(savedAny)
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColors(
+                            color = MiuixTheme.colorScheme.error,
+                            textColor = MiuixTheme.colorScheme.onError
+                        )
+                    )
+                }
+            }
 
-    val switchTarget = pendingFileSwitchIndex
-    OverlayDialog(
-        show = switchTarget != null,
-        title = stringResource(R.string.config_discard_title),
-        summary = stringResource(R.string.config_switch_discard_summary),
-        onDismissRequest = { pendingFileSwitchIndex = null }
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            TextButton(
-                text = stringResource(R.string.btn_cancel),
-                onClick = { pendingFileSwitchIndex = null },
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.textButtonColors()
-            )
-            TextButton(
-                text = stringResource(R.string.btn_discard),
-                onClick = {
-                    val idx = pendingFileSwitchIndex
-                    pendingFileSwitchIndex = null
-                    if (idx != null) {
-                        openFileAt(idx, files)
-                    }
-                },
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.textButtonColors(
-                    color = MiuixTheme.colorScheme.error,
-                    textColor = MiuixTheme.colorScheme.onError
-                )
-            )
+            val switchTarget = pendingFileSwitchIndex
+            OverlayDialog(
+                show = switchTarget != null,
+                title = stringResource(R.string.config_discard_title),
+                summary = stringResource(R.string.config_switch_discard_summary),
+                onDismissRequest = { pendingFileSwitchIndex = null }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        text = stringResource(R.string.btn_cancel),
+                        onClick = { pendingFileSwitchIndex = null },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColors()
+                    )
+                    TextButton(
+                        text = stringResource(R.string.btn_discard),
+                        onClick = {
+                            val idx = pendingFileSwitchIndex
+                            pendingFileSwitchIndex = null
+                            if (idx != null) {
+                                openFileAt(idx, files)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColors(
+                            color = MiuixTheme.colorScheme.error,
+                            textColor = MiuixTheme.colorScheme.onError
+                        )
+                    )
+                }
+            }
         }
     }
 }

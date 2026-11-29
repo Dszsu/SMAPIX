@@ -51,9 +51,9 @@ An LSPosed module to load SMAPI for Stardew Valley on Android without repacking.
 
 ### 模组
 - 点击「**安装模组 (.zip)**」选取模组压缩包，自动解压到 `Android/data/com.chucklefish.stardewvalley/files/Mods`。
-- 支持按名称、目录、作者或 `UniqueID` 实时搜索，并可按启用状态、名称或修改时间升降序排列。
+- 支持通过顶部搜索栏按名称、目录、作者或 `UniqueID` 实时搜索，并可通过右上角排序下拉菜单按名称或修改时间升降序排列（默认启用模组优先）。
 - 通过列表右侧开关启用/禁用模组（禁用会按 SMAPI 原生规则将目录重命名为 `.目录名`）。
-- 点击单个模组条目可查看版本、作者、`UniqueID`、目录路径与简介，点击「**编辑配置**」可在表单或源码模式下修改该模组目录下的 `.json` 配置文件（如 `config.json`、`manifest.json`），或执行删除操作。
+- 点击单个模组条目可查看版本、作者、`UniqueID` 与简介，点击「**编辑配置**」可在表单或源码模式下修改该模组目录下的 `.json` 配置文件（如 `config.json`、`manifest.json`），或执行删除操作。
 
 ### 日志
 - 切换查看 **SMAPI 日志** 与 **引导日志**，支持按 **全部 / 错误 / 警告 / 信息 / 调试 / 追踪** 筛选日志行。

@@ -25,10 +25,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
@@ -48,10 +51,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
@@ -66,20 +73,24 @@ import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SearchBar
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.menu.OverlayIconDropdownMenu
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
@@ -110,7 +121,6 @@ private enum class LogFilterOption(@param:StringRes val labelRes: Int, val sever
 }
 
 private enum class ModSortMode(@param:StringRes val labelRes: Int) {
-    Status(R.string.mods_sort_status),
     Name(R.string.mods_sort_name),
     Date(R.string.mods_sort_date)
 }
@@ -123,8 +133,8 @@ private sealed interface UpdateUiState {
 
 private const val MAX_DISPLAY_LOG_LINES = 800
 private const val UI_PREFS_NAME = "smapix_ui_prefs"
-private const val KEY_MOD_SORT_MODE = "mod_sort_mode"
-private const val KEY_MOD_SORT_DESC = "mod_sort_desc"
+private const val KEY_MOD_SORT_MODE = "mod_sort_mode_v2"
+private const val KEY_MOD_SORT_DESC = "mod_sort_desc_v2"
 
 class MainActivity : ComponentActivity() {
 
@@ -549,8 +559,30 @@ private fun SmapixAppScreen(
     onRefresh: () -> Unit
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val uiPrefs = remember(context) { context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE) }
+
     var currentTab by rememberSaveable { mutableStateOf(MainTab.Home) }
     var rootState by remember { mutableStateOf<RootStardewState?>(null) }
+
+    var modSearchQuery by rememberSaveable { mutableStateOf("") }
+    var modSearchExpanded by rememberSaveable { mutableStateOf(false) }
+    var modSortMode by remember {
+        mutableStateOf(
+            ModSortMode.entries.getOrNull(uiPrefs.getInt(KEY_MOD_SORT_MODE, 0)) ?: ModSortMode.Name
+        )
+    }
+    var modSortDescending by remember {
+        mutableStateOf(uiPrefs.getBoolean(KEY_MOD_SORT_DESC, false))
+    }
+
+    val collapseModSearch = {
+        keyboardController?.hide()
+        modSearchQuery = ""
+        modSearchExpanded = false
+        focusManager.clearFocus()
+    }
 
     val homeScroll = MiuixScrollBehavior()
     val modsScroll = MiuixScrollBehavior()
@@ -564,6 +596,24 @@ private fun SmapixAppScreen(
         MainTab.Home -> homeScroll
         MainTab.Mods -> modsScroll
         MainTab.Logs -> logsScroll
+    }
+
+    LaunchedEffect(currentTab) {
+        if (currentTab != MainTab.Mods && modSearchExpanded) {
+            keyboardController?.hide()
+            focusManager.clearFocus()
+            modSearchExpanded = false
+        }
+    }
+
+    LaunchedEffect(modSearchQuery) {
+        if (currentTab == MainTab.Mods) {
+            modsListState.scrollToItem(0)
+            if (modSearchQuery.trim().isEmpty()) {
+                modsScroll.state.heightOffset = 0f
+                modsScroll.state.contentOffset = 0f
+            }
+        }
     }
 
     LaunchedEffect(refreshTick) {
@@ -592,11 +642,109 @@ private fun SmapixAppScreen(
         )
     }
 
+    val canSortMods = rootState?.hasRoot == true && rootState?.mods?.isNotEmpty() == true
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = stringResource(currentTab.titleRes),
-                scrollBehavior = activeScrollBehavior
+                scrollBehavior = activeScrollBehavior,
+                actions = {
+                    if (currentTab == MainTab.Mods) {
+                        OverlayIconDropdownMenu(
+                            entries = listOf(
+                                DropdownEntry(
+                                    items = ModSortMode.entries.map { mode ->
+                                        DropdownItem(
+                                            text = stringResource(mode.labelRes),
+                                            selected = modSortMode == mode,
+                                            onClick = {
+                                                modSortMode = mode
+                                                uiPrefs.edit { putInt(KEY_MOD_SORT_MODE, mode.ordinal) }
+                                            }
+                                        )
+                                    }
+                                ),
+                                DropdownEntry(
+                                    items = listOf(
+                                        DropdownItem(
+                                            text = stringResource(R.string.mods_sort_order_desc),
+                                            selected = modSortDescending,
+                                            onClick = {
+                                                val nextDesc = !modSortDescending
+                                                modSortDescending = nextDesc
+                                                uiPrefs.edit { putBoolean(KEY_MOD_SORT_DESC, nextDesc) }
+                                            }
+                                        )
+                                    )
+                                )
+                            ),
+                            enabled = canSortMods
+                        ) {
+                            Icon(
+                                modifier = Modifier.size(22.dp),
+                                imageVector = TabIcons.Sort,
+                                contentDescription = stringResource(R.string.mods_sort_title),
+                                tint = if (canSortMods) {
+                                    MiuixTheme.colorScheme.onSurface
+                                } else {
+                                    MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                                }
+                            )
+                        }
+                    }
+                },
+                bottomContent = {
+                    if (currentTab == MainTab.Mods) {
+                        SearchBar(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp, bottom = 10.dp),
+                            insideMargin = DpSize(16.dp, 0.dp),
+                            expanded = modSearchExpanded,
+                            onExpandedChange = { expanded ->
+                                if (expanded) {
+                                    modSearchExpanded = true
+                                } else {
+                                    collapseModSearch()
+                                }
+                            },
+                            outsideEndAction = {
+                                Text(
+                                    text = stringResource(R.string.btn_cancel),
+                                    color = MiuixTheme.colorScheme.primary,
+                                    style = MiuixTheme.textStyles.main,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier
+                                        .padding(end = 16.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = collapseModSearch)
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                )
+                            },
+                            inputField = {
+                                InputField(
+                                    query = modSearchQuery,
+                                    onQueryChange = { modSearchQuery = it },
+                                    onSearch = {
+                                        keyboardController?.hide()
+                                        focusManager.clearFocus()
+                                    },
+                                    expanded = modSearchExpanded,
+                                    onExpandedChange = { expanded ->
+                                        if (expanded) {
+                                            modSearchExpanded = true
+                                        } else {
+                                            collapseModSearch()
+                                        }
+                                    },
+                                    label = stringResource(R.string.mods_search_label),
+                                )
+                            },
+                            content = {},
+                        )
+                    }
+                }
             )
         },
         bottomBar = {
@@ -654,6 +802,9 @@ private fun SmapixAppScreen(
                     scrollBehavior = modsScroll,
                     contentPadding = contentPadding,
                     rootState = rootState,
+                    searchQuery = modSearchQuery,
+                    sortMode = modSortMode,
+                    sortDescending = modSortDescending,
                     statusMessage = modStatusMessage,
                     modBusy = modBusy,
                     onInstallModZip = onInstallModZip,
@@ -994,12 +1145,26 @@ private fun formatUpdateSummary(state: UpdateUiState, currentVersion: String?): 
     }
 }
 
+private fun matchesModSearchQuery(query: String, mod: InstalledModInfo): Boolean {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return true
+    val terms = trimmed.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (terms.isEmpty()) return true
+    val haystack = listOf(mod.displayName, mod.folderName, mod.author, mod.uniqueId)
+        .joinToString(" ")
+        .lowercase()
+    return terms.all { haystack.contains(it) }
+}
+
 @Composable
 private fun ModsTabContent(
     listState: LazyListState,
     scrollBehavior: top.yukonga.miuix.kmp.basic.ScrollBehavior,
     contentPadding: PaddingValues,
     rootState: RootStardewState?,
+    searchQuery: String,
+    sortMode: ModSortMode,
+    sortDescending: Boolean,
     statusMessage: String,
     modBusy: Boolean,
     onInstallModZip: () -> Unit,
@@ -1009,55 +1174,33 @@ private fun ModsTabContent(
     onRequestRoot: () -> Unit,
     onRefresh: () -> Unit
 ) {
-    val context = LocalContext.current
     val hasRoot = rootState?.hasRoot == true
     val mods = rootState?.mods.orEmpty()
     val enabledCount = mods.count { it.enabled }
 
-    val uiPrefs = remember(context) { context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE) }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    var sortMode by remember {
-        mutableStateOf(
-            ModSortMode.entries.getOrNull(uiPrefs.getInt(KEY_MOD_SORT_MODE, 0)) ?: ModSortMode.Status
-        )
-    }
-    var sortDescending by remember {
-        mutableStateOf(uiPrefs.getBoolean(KEY_MOD_SORT_DESC, true))
-    }
-
     val visibleMods = remember(mods, searchQuery, sortMode, sortDescending) {
-        val q = searchQuery.trim()
-        val filtered = if (q.isEmpty()) {
-            mods
-        } else {
-            mods.filter { mod ->
-                mod.displayName.contains(q, ignoreCase = true) ||
-                    mod.folderName.contains(q, ignoreCase = true) ||
-                    mod.author.contains(q, ignoreCase = true) ||
-                    mod.uniqueId.contains(q, ignoreCase = true)
+        val filtered = mods.filter { matchesModSearchQuery(searchQuery, it) }
+        val secondaryComparator: Comparator<InstalledModInfo> = when (sortMode) {
+            ModSortMode.Name -> {
+                if (sortDescending) {
+                    compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.displayName }
+                } else {
+                    compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
+                }
+            }
+            ModSortMode.Date -> {
+                if (sortDescending) {
+                    compareByDescending<InstalledModInfo> { it.modifiedEpochSec }
+                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
+                } else {
+                    compareBy<InstalledModInfo> { it.modifiedEpochSec }
+                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
+                }
             }
         }
-        val baseComparator: Comparator<InstalledModInfo> = when (sortMode) {
-            ModSortMode.Status -> compareBy<InstalledModInfo> { it.enabled }
-                .thenByDescending(String.CASE_INSENSITIVE_ORDER) { it.displayName }
-            ModSortMode.Name -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
-            ModSortMode.Date -> compareBy<InstalledModInfo> { it.modifiedEpochSec }
-                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
-        }
-        val comparator = if (sortMode == ModSortMode.Status) {
-            if (sortDescending) {
-                compareByDescending<InstalledModInfo> { it.enabled }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
-            } else {
-                compareBy<InstalledModInfo> { it.enabled }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
-            }
-        } else if (sortDescending) {
-            baseComparator.reversed()
-        } else {
-            baseComparator
-        }
-        filtered.sortedWith(comparator)
+        filtered.sortedWith(
+            compareByDescending<InstalledModInfo> { it.enabled }.then(secondaryComparator)
+        )
     }
 
     var activeMod by remember { mutableStateOf<InstalledModInfo?>(null) }
@@ -1131,67 +1274,6 @@ private fun ModsTabContent(
                         onClick = onRefresh,
                         colors = ButtonDefaults.textButtonColors()
                     )
-                }
-            }
-        }
-
-        if (hasRoot && mods.isNotEmpty()) {
-            item(key = "mods-search-sort") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        label = stringResource(R.string.mods_search_label),
-                        useLabelAsPlaceholder = true,
-                        singleLine = true,
-                        trailingIcon = if (searchQuery.isNotEmpty()) {
-                            {
-                                Text(
-                                    text = stringResource(R.string.btn_clear),
-                                    fontSize = 13.sp,
-                                    color = MiuixTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .clickable { searchQuery = "" }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        val sortLabels = ModSortMode.entries.map { stringResource(it.labelRes) }
-                        OverlayDropdownPreference(
-                            title = stringResource(R.string.mods_sort_title),
-                            items = sortLabels,
-                            selectedIndex = sortMode.ordinal,
-                            onSelectedIndexChange = { idx ->
-                                val next = ModSortMode.entries[idx]
-                                if (next == sortMode) {
-                                    sortDescending = !sortDescending
-                                    uiPrefs.edit { putBoolean(KEY_MOD_SORT_DESC, sortDescending) }
-                                } else {
-                                    sortMode = next
-                                    sortDescending = next != ModSortMode.Name
-                                    uiPrefs.edit {
-                                        putInt(KEY_MOD_SORT_MODE, next.ordinal)
-                                        putBoolean(KEY_MOD_SORT_DESC, sortDescending)
-                                    }
-                                }
-                            }
-                        )
-                        SwitchPreference(
-                            title = stringResource(
-                                if (sortDescending) R.string.mods_sort_order_desc else R.string.mods_sort_order_asc
-                            ),
-                            checked = sortDescending,
-                            onCheckedChange = { desc ->
-                                sortDescending = desc
-                                uiPrefs.edit { putBoolean(KEY_MOD_SORT_DESC, desc) }
-                            }
-                        )
-                    }
                 }
             }
         }
@@ -1282,33 +1364,26 @@ private fun ModsTabContent(
     } else {
         ""
     }
-    val folderLine = if (dialogMod != null) {
-        stringResource(R.string.mod_dialog_folder, dialogMod.folderName)
+    val authorLine = if (dialogMod != null && dialogMod.author.isNotEmpty()) {
+        stringResource(R.string.mod_dialog_author, dialogMod.author)
     } else {
         ""
     }
-    val dialogSummary = dialogMod?.let { m ->
-        buildString {
-            if (versionLine.isNotEmpty()) append(versionLine)
-            if (m.author.isNotEmpty()) {
-                if (isNotEmpty()) append(" · ")
-                append(m.author)
-            }
-            if (m.modifiedEpochSec > 0L) {
-                if (isNotEmpty()) append(" · ")
-                append(formatEpochDate(m.modifiedEpochSec))
-            }
-            if (m.uniqueId.isNotEmpty()) {
-                if (isNotEmpty()) append('\n')
-                append(m.uniqueId)
-            }
-            if (isNotEmpty()) append('\n')
-            append(folderLine)
-            if (m.description.isNotEmpty()) {
-                append("\n\n")
-                append(m.description)
-            }
-        }
+    val uniqueIdLine = if (dialogMod != null && dialogMod.uniqueId.isNotEmpty()) {
+        stringResource(R.string.mod_dialog_unique_id, dialogMod.uniqueId)
+    } else {
+        ""
+    }
+    val descriptionLine = dialogMod?.description
+        ?.replace(Regex("\\s+"), " ")
+        ?.trim()
+        .orEmpty()
+    val dialogSummary = dialogMod?.let {
+        listOfNotNull(
+            versionLine.takeIf { s -> s.isNotEmpty() },
+            authorLine.takeIf { s -> s.isNotEmpty() },
+            uniqueIdLine.takeIf { s -> s.isNotEmpty() }
+        ).joinToString("\n").ifEmpty { null }
     }
     OverlayDialog(
         show = showModDialog && dialogMod != null,
@@ -1325,6 +1400,20 @@ private fun ModsTabContent(
     ) {
         if (dialogMod != null) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                if (!confirmDelete && descriptionLine.isNotEmpty()) {
+                    if (dialogSummary != null) {
+                        HorizontalDivider(modifier = Modifier.padding(bottom = 12.dp))
+                    }
+                    Text(
+                        text = descriptionLine,
+                        fontSize = MiuixTheme.textStyles.body1.fontSize,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp)
+                    )
+                }
                 if (confirmDelete) {
                     Text(
                         text = stringResource(R.string.mod_dialog_confirm_delete, dialogMod.folderName),
@@ -1734,7 +1823,6 @@ private fun SectionTitle(text: String) {
 @Composable
 private fun buildModRowSummary(mod: InstalledModInfo): String {
     val disabledText = stringResource(R.string.mod_row_disabled)
-    val configBadge = stringResource(R.string.mod_row_has_config)
     val folderFallback = stringResource(R.string.mod_row_folder_fallback)
     return buildString {
         if (!mod.enabled) append(disabledText)
@@ -1745,10 +1833,6 @@ private fun buildModRowSummary(mod: InstalledModInfo): String {
         if (mod.author.isNotEmpty()) {
             if (isNotEmpty()) append(" · ")
             append(mod.author)
-        }
-        if (mod.hasConfigJson) {
-            if (isNotEmpty()) append(" · ")
-            append(configBadge)
         }
         if (mod.modifiedEpochSec > 0L) {
             if (isNotEmpty()) append(" · ")
@@ -1766,6 +1850,30 @@ private fun formatEpochDate(epochSec: Long): String {
 }
 
 private object TabIcons {
+    val Sort: ImageVector by lazy {
+        ImageVector.Builder("TabSort", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = SolidColor(Color.Black), pathFillType = PathFillType.NonZero) {
+                moveTo(3f, 18f)
+                horizontalLineTo(9f)
+                verticalLineTo(16f)
+                horizontalLineTo(3f)
+                verticalLineTo(18f)
+                close()
+                moveTo(3f, 6f)
+                verticalLineTo(8f)
+                horizontalLineTo(21f)
+                verticalLineTo(6f)
+                horizontalLineTo(3f)
+                close()
+                moveTo(3f, 13f)
+                horizontalLineTo(15f)
+                verticalLineTo(11f)
+                horizontalLineTo(3f)
+                verticalLineTo(13f)
+                close()
+            }
+        }.build()
+    }
     val Home: ImageVector by lazy {
         ImageVector.Builder("TabHome", 24.dp, 24.dp, 24f, 24f).apply {
             path(fill = SolidColor(Color.Black), pathFillType = PathFillType.NonZero) {

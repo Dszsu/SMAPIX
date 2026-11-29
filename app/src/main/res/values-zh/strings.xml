@@ -104,14 +104,11 @@
         <item quantity="other">当前显示 %1$d / %2$d 个模组</item>
     </plurals>
     <string name="mods_install_hint">选取 .zip 模组包自动识别 manifest.json 并解压到 Mods 目录</string>
-    <string name="mods_search_label">搜索模组（名称、目录、作者、ID）</string>
-    <string name="btn_clear">清空</string>
+    <string name="mods_search_label">搜索模组</string>
     <string name="mods_sort_title">模组排序</string>
-    <string name="mods_sort_status">启用状态与名称</string>
     <string name="mods_sort_name">名称</string>
     <string name="mods_sort_date">修改时间</string>
     <string name="mods_sort_order_desc">降序</string>
-    <string name="mods_sort_order_asc">升序</string>
     <string name="mods_no_match">没有匹配 “%1$s” 的模组。</string>
     <string name="btn_grant_root">授予 Root</string>
     <string name="btn_processing">处理中…</string>
@@ -122,7 +119,8 @@
     <string name="mods_empty_desc">Mods 目录为空，点击上方「安装模组 (.zip)」即可直接安装。</string>
 
     <string name="mod_dialog_version">版本 %1$s</string>
-    <string name="mod_dialog_folder">目录：Mods/%1$s</string>
+    <string name="mod_dialog_author">作者: %1$s</string>
+    <string name="mod_dialog_unique_id">模组 ID: %1$s</string>
     <string name="mod_dialog_confirm_delete">将彻底删除 Mods/%1$s，确认继续？</string>
     <string name="btn_edit_config">编辑配置</string>
     <string name="btn_cancel">取消</string>
@@ -133,7 +131,6 @@
     <string name="btn_close">关闭</string>
 
     <string name="mod_row_disabled">已禁用</string>
-    <string name="mod_row_has_config">config.json</string>
     <string name="mod_row_folder_fallback">模组包目录</string>
 
     <string name="btn_copy_log">复制日志</string>
