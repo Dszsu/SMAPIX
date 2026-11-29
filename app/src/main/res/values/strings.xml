@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">SMAPIX</string>
-    <string name="app_description">SMAPIX by Dszsu · Base: SMAPILoader (NRTnarathip)</string>
+    <string name="app_description">SMAPIX by Dszsu · Base: SMAPI Launcher (NRTnarathip)</string>
 
     <string name="tab_home_title" translatable="false">SMAPIX</string>
     <string name="tab_home_nav">Home</string>
@@ -35,6 +35,7 @@
     <string name="msg_game_not_found">Stardew Valley not detected (%1$s)</string>
     <string name="msg_open_browser_failed">Unable to open browser</string>
     <string name="msg_log_copied">Log copied</string>
+    <string name="msg_link_copied">Link copied</string>
 
     <string name="status_framework_inactive">LSPosed module inactive</string>
     <string name="badge_inactive">Inactive</string>
@@ -56,8 +57,9 @@
     <string name="subline_game_not_installed">Not installed</string>
     <string name="subline_root_granted">Root granted</string>
     <string name="subline_root_denied">Root denied</string>
+    <string name="hint_smapi_update_banner">New SMAPI version available: %1$s</string>
 
-    <string name="hint_nexus_download_import">Download zip from Nexus Mods → Files and import below</string>
+    <string name="hint_nexus_download_import">Download zip from Nexus Mods → Files or GitHub Releases and import below</string>
     <string name="btn_download_smapi">Get SMAPI</string>
     <string name="btn_launch_game">Launch Game</string>
     <string name="btn_launch_smapi">Launch Stardew (SMAPI)</string>
@@ -72,14 +74,28 @@
     <string name="pref_smapi_zip_imported_default">Imported</string>
     <string name="pref_smapi_zip_summary_imported">%1$s · Tap to replace</string>
     <string name="pref_smapi_zip_summary_empty">Not imported · Tap to select zip</string>
+    <string name="pref_smapi_update_title">SMAPI Updates</string>
     <string name="pref_get_smapi_title">Get SMAPI for Android</string>
-    <string name="pref_get_smapi_summary">Download zip from Nexus Mods → Files</string>
+    <string name="pref_get_smapi_summary">Nexus Mods → Files download zip</string>
     <string name="pref_enable_smapi_title">Enable SMAPI</string>
     <string name="pref_enable_smapi_summary">On: inject mods · Off: launch vanilla game</string>
 
+    <string name="update_checking">Checking latest release…</string>
+    <string name="update_up_to_date">Up to date (%1$s)</string>
+    <string name="update_latest_info">Latest: %1$s · Tap to recheck</string>
+    <string name="update_new_available">New version: %1$s · Tap to open release</string>
+    <string name="update_no_release">No GitHub release published yet · Tap to check</string>
+    <string name="update_tap_to_check">Tap to check GitHub Releases</string>
+    <string name="update_failed">Check failed (%1$s) · Tap to retry</string>
+    <string name="msg_update_already_latest">Already up to date (%1$s)</string>
+    <string name="msg_update_found">New version available: %1$s</string>
+    <string name="msg_update_check_failed">Update check failed: %1$s</string>
+
     <string name="section_about">About</string>
     <string name="about_author">Author: Dszsu</string>
-    <string name="about_based_on">Based on SMAPILoader (NRTnarathip)</string>
+    <string name="about_smapix_version_title">SMAPIX Updates</string>
+    <string name="about_smapix_version_summary">Current v%1$s (%2$d) · %3$s</string>
+    <string name="about_smapix_repo_title">SMAPIX Repository</string>
 
     <string name="mods_checking_root">Checking Root permission…</string>
     <string name="mods_need_root">Root permission required to install and manage mods</string>
@@ -88,18 +104,32 @@
         <item quantity="one">%1$d mod installed · %2$d enabled</item>
         <item quantity="other">%1$d mods installed · %2$d enabled</item>
     </plurals>
+    <plurals name="mods_filtered_count">
+        <item quantity="one">Showing %1$d of %2$d mod</item>
+        <item quantity="other">Showing %1$d of %2$d mods</item>
+    </plurals>
     <string name="mods_install_hint">Pick a .zip mod archive to detect manifest.json and extract to Mods</string>
+    <string name="mods_search_label">Search mods (name, folder, author, ID)</string>
+    <string name="btn_clear">Clear</string>
+    <string name="mods_sort_title">Sort Mods</string>
+    <string name="mods_sort_status">Status &amp; Name</string>
+    <string name="mods_sort_name">Name</string>
+    <string name="mods_sort_date">Modified Date</string>
+    <string name="mods_sort_order_desc">Descending</string>
+    <string name="mods_sort_order_asc">Ascending</string>
+    <string name="mods_no_match">No mods match \"%1$s\".</string>
     <string name="btn_grant_root">Grant Root</string>
     <string name="btn_processing">Working…</string>
     <string name="btn_install_mod_zip">Install Mod (.zip)</string>
     <string name="btn_refresh">Refresh</string>
     <string name="mods_list_empty_title">Mod List</string>
-    <string name="mods_list_title">Mod List · Tap for details or remove</string>
+    <string name="mods_list_title">Mod List · Tap for details or config</string>
     <string name="mods_empty_desc">Mods directory is empty. Tap \"Install Mod (.zip)\" above to install.</string>
 
     <string name="mod_dialog_version">Version %1$s</string>
     <string name="mod_dialog_folder">Folder: Mods/%1$s</string>
     <string name="mod_dialog_confirm_delete">Permanently delete Mods/%1$s?</string>
+    <string name="btn_edit_config">Edit Config</string>
     <string name="btn_cancel">Cancel</string>
     <string name="btn_confirm_delete">Confirm Delete</string>
     <string name="btn_disable">Disable</string>
@@ -108,12 +138,56 @@
     <string name="btn_close">Close</string>
 
     <string name="mod_row_disabled">Disabled</string>
+    <string name="mod_row_has_config">config.json</string>
     <string name="mod_row_folder_fallback">Mod folder</string>
 
     <string name="btn_copy_log">Copy Log</string>
+    <string name="btn_upload_log">Upload</string>
+    <string name="btn_uploading">Uploading…</string>
     <string name="logs_loading">Loading logs…</string>
     <string name="logs_no_root">Grant Root permission to view SMAPI-latest.txt and bootstrap logs.</string>
     <string name="logs_empty">No %1$s yet. Launch Stardew Valley once to generate logs.</string>
+    <string name="logs_filter_all">All</string>
+    <string name="logs_filter_error">Error</string>
+    <string name="logs_filter_warn">Warn</string>
+    <string name="logs_filter_info">Info</string>
+    <string name="logs_filter_debug">Debug</string>
+    <string name="logs_filter_trace">Trace</string>
+    <string name="logs_filter_empty">No log lines match the selected severity filter.</string>
+    <plurals name="logs_truncated_banner">
+        <item quantity="one">Showing latest %1$d matching line (Copy / Upload uses full log).</item>
+        <item quantity="other">Showing latest %1$d matching lines (Copy / Upload uses full log).</item>
+    </plurals>
+    <string name="log_share_title_uploaded">SMAPI Log Uploaded</string>
+    <string name="log_share_title_reused">Cached SMAPI Log Link</string>
+    <string name="log_share_summary_reused">Log unchanged since last upload; reused existing link:\n%1$s</string>
+    <string name="log_share_summary_uploaded">Uploaded to smapi.io:\n%1$s</string>
+    <string name="msg_upload_failed">Upload failed: %1$s</string>
+    <string name="btn_copy_link">Copy Link</string>
+    <string name="btn_open_browser">Open</string>
+
+    <string name="btn_back">Back</string>
+    <string name="btn_save">Save</string>
+    <string name="btn_saving">Saving…</string>
+    <string name="btn_discard">Discard</string>
+    <string name="btn_format_json">Format JSON</string>
+    <string name="config_loading_files">Loading mod JSON files…</string>
+    <string name="config_loading_content">Loading file content…</string>
+    <string name="config_no_json_files">No .json files found in this mod folder.</string>
+    <string name="config_file_label">JSON File</string>
+    <string name="config_file_meta">%1$s · %2$s</string>
+    <string name="config_mode_form">Form</string>
+    <string name="config_mode_raw">Raw JSON</string>
+    <string name="config_raw_label">JSON Content</string>
+    <string name="config_form_raw_tip">Tip: Switch to Raw JSON to add or remove keys directly.</string>
+    <string name="config_invalid_json_fallback_raw">Could not parse into structured tree; switched to Raw JSON.</string>
+    <string name="config_invalid_json_syntax">Invalid JSON syntax. Fix errors before switching or saving.</string>
+    <string name="config_invalid_number_hint">Invalid number format</string>
+    <string name="config_invalid_number_generic">Please enter a valid number</string>
+    <string name="config_discard_title">Discard Unsaved Changes?</string>
+    <string name="config_discard_summary">You have unsaved edits in this JSON file. Leave without saving?</string>
+    <string name="config_switch_discard_summary">Switch files and discard unsaved edits?</string>
+    <string name="msg_config_saved">Saved %1$s</string>
 
     <plurals name="smapi_version_files_fallback">
         <item quantity="one">SMAPI-Android (%1$d file)</item>
@@ -125,10 +199,18 @@
     <string name="err_root_required_mods">Root permission not granted; cannot write to Mods directory</string>
     <string name="err_root_copy_mods_failed">Root failed to copy mod directory (exit=%1$d)</string>
     <string name="err_invalid_mod_folder">Invalid mod folder name</string>
+    <string name="err_invalid_config_path">Invalid JSON file path</string>
     <string name="err_mod_folder_not_found">Directory does not exist</string>
     <string name="err_mod_conflict_exists">Conflicting folder already exists: %1$s</string>
     <string name="err_toggle_failed">Failed to toggle mod status</string>
     <string name="err_delete_mod_failed">Delete failed</string>
+    <string name="err_operation_failed_detail">Operation failed (exit=%1$d)</string>
+    <string name="err_config_file_not_found">Config file does not exist</string>
+    <string name="err_config_file_too_large">File exceeds 1 MB limit for in-app editing</string>
+    <string name="err_save_config_failed">Failed to save config file (exit=%1$d)</string>
+    <string name="err_log_file_not_found">Log file does not exist yet</string>
+    <string name="err_read_log_failed">Failed to read log file</string>
+    <string name="err_log_empty_upload">Log is empty; nothing to upload</string>
     <string name="err_read_archive_failed">Unable to read selected archive</string>
     <string name="err_file_empty_invalid">Selected file is empty or invalid</string>
     <string name="err_not_zip_archive">Only .zip mod archives are supported (non-zip detected; convert rar/7z to zip first)</string>

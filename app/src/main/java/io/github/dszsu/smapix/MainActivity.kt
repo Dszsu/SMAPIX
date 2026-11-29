@@ -2,6 +2,7 @@ package io.github.dszsu.smapix
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -10,6 +11,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,7 +46,6 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
-import androidx.annotation.StringRes
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -71,14 +75,19 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private enum class MainTab(@param:StringRes val titleRes: Int, @param:StringRes val navLabelRes: Int) {
     Home(R.string.tab_home_title, R.string.tab_home_nav),
@@ -91,6 +100,32 @@ private enum class LogSource(@param:StringRes val labelRes: Int) {
     Bootstrap(R.string.log_source_bootstrap)
 }
 
+private enum class LogFilterOption(@param:StringRes val labelRes: Int, val severity: LogSeverity?) {
+    All(R.string.logs_filter_all, null),
+    Error(R.string.logs_filter_error, LogSeverity.Error),
+    Warn(R.string.logs_filter_warn, LogSeverity.Warn),
+    Info(R.string.logs_filter_info, LogSeverity.Info),
+    Debug(R.string.logs_filter_debug, LogSeverity.Debug),
+    Trace(R.string.logs_filter_trace, LogSeverity.Trace)
+}
+
+private enum class ModSortMode(@param:StringRes val labelRes: Int) {
+    Status(R.string.mods_sort_status),
+    Name(R.string.mods_sort_name),
+    Date(R.string.mods_sort_date)
+}
+
+private sealed interface UpdateUiState {
+    data object Idle : UpdateUiState
+    data object Checking : UpdateUiState
+    data class Resolved(val result: ReleaseCheckResult) : UpdateUiState
+}
+
+private const val MAX_DISPLAY_LOG_LINES = 800
+private const val UI_PREFS_NAME = "smapix_ui_prefs"
+private const val KEY_MOD_SORT_MODE = "mod_sort_mode"
+private const val KEY_MOD_SORT_DESC = "mod_sort_desc"
+
 class MainActivity : ComponentActivity() {
 
     private var refreshCounter by mutableIntStateOf(0)
@@ -98,6 +133,12 @@ class MainActivity : ComponentActivity() {
     private var homeStatusMessage by mutableStateOf("")
     private var modStatusMessage by mutableStateOf("")
     private var modBusy by mutableStateOf(false)
+    private var logUploading by mutableStateOf(false)
+    private var uploadedLogResult by mutableStateOf<LogUploadResult?>(null)
+
+    private var smapiUpdateState by mutableStateOf<UpdateUiState>(UpdateUiState.Idle)
+    private var smapixUpdateState by mutableStateOf<UpdateUiState>(UpdateUiState.Idle)
+    private var editingConfigMod by mutableStateOf<InstalledModInfo?>(null)
 
     private val pickSmapiZipLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -127,117 +168,271 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         App.addServiceListener(serviceListener)
 
+        SmapiNetworkHelper.readCachedSmapiRelease(this)?.let {
+            smapiUpdateState = UpdateUiState.Resolved(it)
+        }
+        SmapiNetworkHelper.readCachedSmapixRelease(this)?.let {
+            smapixUpdateState = UpdateUiState.Resolved(it)
+        }
+
         setContent {
             val dark = isSystemInDarkTheme()
             val scope = rememberCoroutineScope()
-            MiuixTheme(colors = if (dark) darkColorScheme() else lightColorScheme()) {
-                SmapixAppScreen(
-                    service = boundService,
-                    refreshTick = refreshCounter,
-                    homeStatusMessage = homeStatusMessage,
-                    modStatusMessage = modStatusMessage,
-                    modBusy = modBusy,
-                    onImportSmapiZip = {
-                        pickSmapiZipLauncher.launch(
-                            arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")
-                        )
-                    },
-                    onInstallModZip = {
-                        pickModZipLauncher.launch(
-                            arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")
-                        )
-                    },
-                    onToggleSmapi = { enabled ->
-                        val prefs = boundService?.getRemotePreferences(SmapiXposedModule.PREFS_CONFIG)
-                        if (prefs != null) {
-                            prefs.edit { putBoolean(SmapiXposedModule.KEY_ENABLE_SMAPI, enabled) }
-                            refreshCounter++
-                        } else {
-                            toast(getString(R.string.msg_enable_lsposed_first))
-                        }
-                    },
-                    onToggleMod = { mod, enable ->
-                        scope.launch {
-                            modBusy = true
-                            val res = withContext(Dispatchers.IO) {
-                                SmapiPackageHelper.setModEnabled(this@MainActivity, mod.folderName, enable)
-                            }
-                            modBusy = false
-                            res.onSuccess {
-                                val msg = getString(
-                                    if (enable) R.string.msg_mod_enabled else R.string.msg_mod_disabled,
-                                    mod.displayName
-                                )
-                                modStatusMessage = msg
-                                toast(msg)
-                                refreshCounter++
-                            }.onFailure { err ->
-                                val msg = err.message ?: getString(R.string.msg_operation_failed)
-                                modStatusMessage = msg
-                                toast(msg)
-                            }
-                        }
-                    },
-                    onDeleteMod = { mod ->
-                        scope.launch {
-                            modBusy = true
-                            val res = withContext(Dispatchers.IO) {
-                                SmapiPackageHelper.deleteModFolder(this@MainActivity, mod.folderName)
-                            }
-                            modBusy = false
-                            res.onSuccess {
-                                val msg = getString(R.string.msg_mod_deleted, mod.displayName)
-                                modStatusMessage = msg
-                                toast(msg)
-                                refreshCounter++
-                            }.onFailure { err ->
-                                val msg = err.message ?: getString(R.string.msg_delete_failed)
-                                modStatusMessage = msg
-                                toast(msg)
-                            }
-                        }
-                    },
-                    onRequestScope = {
-                        val svc = boundService ?: run {
-                            toast(getString(R.string.msg_enable_lsposed_first))
-                            return@SmapixAppScreen
-                        }
-                        svc.requestScope(
-                            listOf(SmapiXposedModule.TARGET_PACKAGE),
-                            object : XposedService.OnScopeEventListener {
-                                override fun onScopeRequestApproved(approved: List<String>) {
-                                    runOnUiThread {
-                                        homeStatusMessage = getString(R.string.msg_scope_added)
-                                        refreshCounter++
-                                    }
-                                }
 
-                                override fun onScopeRequestFailed(message: String) {
-                                    runOnUiThread {
-                                        homeStatusMessage = getString(R.string.msg_scope_failed, message)
-                                    }
+            LaunchedEffect(Unit) {
+                launch {
+                    val res = withContext(Dispatchers.IO) {
+                        SmapiNetworkHelper.fetchLatestGitHubRelease(
+                            context = this@MainActivity,
+                            owner = "NRTnarathip",
+                            repo = "SMAPI-Android-1.6",
+                            cacheKeyPrefix = "smapi"
+                        )
+                    }
+                    if (res is ReleaseCheckResult.Available || smapiUpdateState == UpdateUiState.Idle) {
+                        smapiUpdateState = UpdateUiState.Resolved(res)
+                    }
+                }
+                launch {
+                    val res = withContext(Dispatchers.IO) {
+                        SmapiNetworkHelper.fetchLatestGitHubRelease(
+                            context = this@MainActivity,
+                            owner = "Dszsu",
+                            repo = "SMAPIX",
+                            cacheKeyPrefix = "smapix"
+                        )
+                    }
+                    if (res !is ReleaseCheckResult.Failed || smapixUpdateState == UpdateUiState.Idle) {
+                        smapixUpdateState = UpdateUiState.Resolved(res)
+                    }
+                }
+            }
+
+            MiuixTheme(colors = if (dark) darkColorScheme() else lightColorScheme()) {
+                val activeEditorMod = editingConfigMod
+                if (activeEditorMod != null) {
+                    ModConfigEditorScreen(
+                        mod = activeEditorMod,
+                        onClose = { savedAny ->
+                            if (savedAny) refreshCounter++
+                            editingConfigMod = null
+                        }
+                    )
+                } else {
+                    SmapixAppScreen(
+                        service = boundService,
+                        refreshTick = refreshCounter,
+                        homeStatusMessage = homeStatusMessage,
+                        modStatusMessage = modStatusMessage,
+                        modBusy = modBusy,
+                        logUploading = logUploading,
+                        uploadedLogResult = uploadedLogResult,
+                        smapiUpdateState = smapiUpdateState,
+                        smapixUpdateState = smapixUpdateState,
+                        onImportSmapiZip = {
+                            pickSmapiZipLauncher.launch(
+                                arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")
+                            )
+                        },
+                        onInstallModZip = {
+                            pickModZipLauncher.launch(
+                                arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")
+                            )
+                        },
+                        onToggleSmapi = { enabled ->
+                            val prefs = boundService?.getRemotePreferences(SmapiXposedModule.PREFS_CONFIG)
+                            if (prefs != null) {
+                                prefs.edit { putBoolean(SmapiXposedModule.KEY_ENABLE_SMAPI, enabled) }
+                                refreshCounter++
+                            } else {
+                                toast(getString(R.string.msg_enable_lsposed_first))
+                            }
+                        },
+                        onToggleMod = { mod, enable ->
+                            scope.launch {
+                                modBusy = true
+                                val res = withContext(Dispatchers.IO) {
+                                    SmapiPackageHelper.setModEnabled(this@MainActivity, mod.folderName, enable)
+                                }
+                                modBusy = false
+                                res.onSuccess {
+                                    val msg = getString(
+                                        if (enable) R.string.msg_mod_enabled else R.string.msg_mod_disabled,
+                                        mod.displayName
+                                    )
+                                    modStatusMessage = msg
+                                    toast(msg)
+                                    refreshCounter++
+                                }.onFailure { err ->
+                                    val msg = err.message ?: getString(R.string.msg_operation_failed)
+                                    modStatusMessage = msg
+                                    toast(msg)
                                 }
                             }
-                        )
-                    },
-                    onRequestRoot = {
-                        scope.launch {
-                            val granted = withContext(Dispatchers.IO) {
-                                SmapiPackageHelper.requestRootPermission()
+                        },
+                        onDeleteMod = { mod ->
+                            scope.launch {
+                                modBusy = true
+                                val res = withContext(Dispatchers.IO) {
+                                    SmapiPackageHelper.deleteModFolder(this@MainActivity, mod.folderName)
+                                }
+                                modBusy = false
+                                res.onSuccess {
+                                    val msg = getString(R.string.msg_mod_deleted, mod.displayName)
+                                    modStatusMessage = msg
+                                    toast(msg)
+                                    refreshCounter++
+                                }.onFailure { err ->
+                                    val msg = err.message ?: getString(R.string.msg_delete_failed)
+                                    modStatusMessage = msg
+                                    toast(msg)
+                                }
                             }
-                            homeStatusMessage = if (granted) {
-                                getString(R.string.msg_root_ready)
-                            } else {
-                                getString(R.string.msg_root_grant_hint)
+                        },
+                        onOpenModConfig = { mod -> editingConfigMod = mod },
+                        onRequestScope = {
+                            val svc = boundService ?: run {
+                                toast(getString(R.string.msg_enable_lsposed_first))
+                                return@SmapixAppScreen
                             }
-                            refreshCounter++
-                        }
-                    },
-                    onLaunchGame = { launchStardewValley() },
-                    onOpenNexus = { openNexusMods() },
-                    onCopyLog = { label, text -> copyToClipboard(label, text) },
-                    onRefresh = { refreshCounter++ }
-                )
+                            svc.requestScope(
+                                listOf(SmapiXposedModule.TARGET_PACKAGE),
+                                object : XposedService.OnScopeEventListener {
+                                    override fun onScopeRequestApproved(approved: List<String>) {
+                                        runOnUiThread {
+                                            homeStatusMessage = getString(R.string.msg_scope_added)
+                                            refreshCounter++
+                                        }
+                                    }
+
+                                    override fun onScopeRequestFailed(message: String) {
+                                        runOnUiThread {
+                                            homeStatusMessage = getString(R.string.msg_scope_failed, message)
+                                        }
+                                    }
+                                }
+                            )
+                        },
+                        onRequestRoot = {
+                            scope.launch {
+                                val granted = withContext(Dispatchers.IO) {
+                                    SmapiPackageHelper.requestRootPermission()
+                                }
+                                homeStatusMessage = if (granted) {
+                                    getString(R.string.msg_root_ready)
+                                } else {
+                                    getString(R.string.msg_root_grant_hint)
+                                }
+                                refreshCounter++
+                            }
+                        },
+                        onLaunchGame = { launchStardewValley() },
+                        onOpenUrl = { url -> openExternalUrl(url) },
+                        onCheckSmapiUpdate = { installedVersion ->
+                            if (smapiUpdateState == UpdateUiState.Checking) return@SmapixAppScreen
+                            scope.launch {
+                                smapiUpdateState = UpdateUiState.Checking
+                                val res = withContext(Dispatchers.IO) {
+                                    SmapiNetworkHelper.fetchLatestGitHubRelease(
+                                        context = this@MainActivity,
+                                        owner = "NRTnarathip",
+                                        repo = "SMAPI-Android-1.6",
+                                        cacheKeyPrefix = "smapi"
+                                    )
+                                }
+                                smapiUpdateState = UpdateUiState.Resolved(res)
+                                when (res) {
+                                    is ReleaseCheckResult.Available -> {
+                                        val hasNew = installedVersion != null &&
+                                            SmapiNetworkHelper.compareDottedVersions(res.latestVersion, installedVersion) > 0
+                                        toast(
+                                            if (hasNew) {
+                                                getString(R.string.msg_update_found, res.latestVersion)
+                                            } else {
+                                                getString(R.string.msg_update_already_latest, res.latestVersion)
+                                            }
+                                        )
+                                    }
+                                    is ReleaseCheckResult.NoPublishedRelease -> Unit
+                                    is ReleaseCheckResult.Failed ->
+                                        toast(getString(R.string.msg_update_check_failed, res.message))
+                                }
+                            }
+                        },
+                        onCheckSmapixUpdate = {
+                            if (smapixUpdateState == UpdateUiState.Checking) return@SmapixAppScreen
+                            scope.launch {
+                                smapixUpdateState = UpdateUiState.Checking
+                                val res = withContext(Dispatchers.IO) {
+                                    SmapiNetworkHelper.fetchLatestGitHubRelease(
+                                        context = this@MainActivity,
+                                        owner = "Dszsu",
+                                        repo = "SMAPIX",
+                                        cacheKeyPrefix = "smapix"
+                                    )
+                                }
+                                smapixUpdateState = UpdateUiState.Resolved(res)
+                                when (res) {
+                                    is ReleaseCheckResult.Available -> {
+                                        val hasNew = SmapiNetworkHelper.compareDottedVersions(
+                                            res.latestVersion,
+                                            BuildConfig.VERSION_NAME
+                                        ) > 0
+                                        toast(
+                                            if (hasNew) {
+                                                getString(R.string.msg_update_found, res.latestVersion)
+                                            } else {
+                                                getString(R.string.msg_update_already_latest, res.latestVersion)
+                                            }
+                                        )
+                                    }
+                                    is ReleaseCheckResult.NoPublishedRelease -> Unit
+                                    is ReleaseCheckResult.Failed ->
+                                        toast(getString(R.string.msg_update_check_failed, res.message))
+                                }
+                            }
+                        },
+                        onCopyFullLog = { label, isBootstrap, fallbackPreview ->
+                            scope.launch {
+                                val full = withContext(Dispatchers.IO) {
+                                    SmapiPackageHelper.readFullLogFile(this@MainActivity, isBootstrap)
+                                        .getOrNull()
+                                }
+                                val textToCopy = full?.takeIf { it.isNotBlank() } ?: fallbackPreview
+                                if (textToCopy.isNotBlank()) {
+                                    copyToClipboard(label, textToCopy, getString(R.string.msg_log_copied))
+                                }
+                            }
+                        },
+                        onUploadSmapiLog = {
+                            if (logUploading) return@SmapixAppScreen
+                            scope.launch {
+                                logUploading = true
+                                val res = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val fullLog = SmapiPackageHelper.readFullLogFile(
+                                            context = this@MainActivity,
+                                            isBootstrap = false
+                                        ).getOrThrow()
+                                        SmapiNetworkHelper.uploadLogToSmapiIo(this@MainActivity, fullLog).getOrThrow()
+                                    }
+                                }
+                                logUploading = false
+                                res.onSuccess { uploaded ->
+                                    uploadedLogResult = uploaded
+                                    copyToClipboard("SMAPI Log URL", uploaded.url, getString(R.string.msg_link_copied))
+                                }.onFailure { err ->
+                                    toast(getString(R.string.msg_upload_failed, err.message ?: ""))
+                                }
+                            }
+                        },
+                        onDismissUploadDialog = { uploadedLogResult = null },
+                        onCopyShareLink = { url ->
+                            copyToClipboard("SMAPI Log URL", url, getString(R.string.msg_link_copied))
+                        },
+                        onRefresh = { refreshCounter++ }
+                    )
+                }
             }
         }
     }
@@ -304,27 +499,23 @@ class MainActivity : ComponentActivity() {
         startActivity(intent)
     }
 
-    private fun openNexusMods() {
+    private fun openExternalUrl(url: String) {
         runCatching {
-            startActivity(Intent(Intent.ACTION_VIEW, URL_NEXUS_SMAPI.toUri()))
+            startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
         }.onFailure {
             toast(getString(R.string.msg_open_browser_failed))
         }
     }
 
-    private fun copyToClipboard(label: String, text: String) {
+    private fun copyToClipboard(label: String, text: String, toastMessage: String) {
         val cm = getSystemService(ClipboardManager::class.java) ?: return
         @Suppress("UsePropertyAccessSyntax")
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
-        toast(getString(R.string.msg_log_copied))
+        toast(toastMessage)
     }
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-    }
-
-    private companion object {
-        const val URL_NEXUS_SMAPI = "https://www.nexusmods.com/stardewvalley/mods/44436"
     }
 }
 
@@ -335,16 +526,26 @@ private fun SmapixAppScreen(
     homeStatusMessage: String,
     modStatusMessage: String,
     modBusy: Boolean,
+    logUploading: Boolean,
+    uploadedLogResult: LogUploadResult?,
+    smapiUpdateState: UpdateUiState,
+    smapixUpdateState: UpdateUiState,
     onImportSmapiZip: () -> Unit,
     onInstallModZip: () -> Unit,
     onToggleSmapi: (Boolean) -> Unit,
     onToggleMod: (InstalledModInfo, Boolean) -> Unit,
     onDeleteMod: (InstalledModInfo) -> Unit,
+    onOpenModConfig: (InstalledModInfo) -> Unit,
     onRequestScope: () -> Unit,
     onRequestRoot: () -> Unit,
     onLaunchGame: () -> Unit,
-    onOpenNexus: () -> Unit,
-    onCopyLog: (String, String) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onCheckSmapiUpdate: (String?) -> Unit,
+    onCheckSmapixUpdate: () -> Unit,
+    onCopyFullLog: (String, Boolean, String) -> Unit,
+    onUploadSmapiLog: () -> Unit,
+    onDismissUploadDialog: () -> Unit,
+    onCopyShareLink: (String) -> Unit,
     onRefresh: () -> Unit
 ) {
     val context = LocalContext.current
@@ -367,7 +568,7 @@ private fun SmapixAppScreen(
 
     LaunchedEffect(refreshTick) {
         rootState = withContext(Dispatchers.IO) {
-            SmapiPackageHelper.readRootStardewState(20_000)
+            SmapiPackageHelper.readRootStardewState(40_000)
         }
     }
 
@@ -436,12 +637,16 @@ private fun SmapixAppScreen(
                     moduleState = moduleState,
                     rootState = rootState,
                     statusMessage = homeStatusMessage,
+                    smapiUpdateState = smapiUpdateState,
+                    smapixUpdateState = smapixUpdateState,
                     onImportSmapiZip = onImportSmapiZip,
                     onToggleSmapi = onToggleSmapi,
                     onRequestScope = onRequestScope,
                     onRequestRoot = onRequestRoot,
                     onLaunchGame = onLaunchGame,
-                    onOpenNexus = onOpenNexus
+                    onOpenUrl = onOpenUrl,
+                    onCheckSmapiUpdate = onCheckSmapiUpdate,
+                    onCheckSmapixUpdate = onCheckSmapixUpdate
                 )
 
                 MainTab.Mods -> ModsTabContent(
@@ -454,6 +659,7 @@ private fun SmapixAppScreen(
                     onInstallModZip = onInstallModZip,
                     onToggleMod = onToggleMod,
                     onDeleteMod = onDeleteMod,
+                    onOpenModConfig = onOpenModConfig,
                     onRequestRoot = onRequestRoot,
                     onRefresh = onRefresh
                 )
@@ -463,8 +669,14 @@ private fun SmapixAppScreen(
                     scrollBehavior = logsScroll,
                     contentPadding = contentPadding,
                     rootState = rootState,
+                    logUploading = logUploading,
+                    uploadedLogResult = uploadedLogResult,
                     onRequestRoot = onRequestRoot,
-                    onCopyLog = onCopyLog,
+                    onCopyFullLog = onCopyFullLog,
+                    onUploadSmapiLog = onUploadSmapiLog,
+                    onDismissUploadDialog = onDismissUploadDialog,
+                    onCopyShareLink = onCopyShareLink,
+                    onOpenUrl = onOpenUrl,
                     onRefresh = onRefresh
                 )
             }
@@ -480,12 +692,16 @@ private fun HomeTabContent(
     moduleState: ModuleSnapshot,
     rootState: RootStardewState?,
     statusMessage: String,
+    smapiUpdateState: UpdateUiState,
+    smapixUpdateState: UpdateUiState,
     onImportSmapiZip: () -> Unit,
     onToggleSmapi: (Boolean) -> Unit,
     onRequestScope: () -> Unit,
     onRequestRoot: () -> Unit,
     onLaunchGame: () -> Unit,
-    onOpenNexus: () -> Unit
+    onOpenUrl: (String) -> Unit,
+    onCheckSmapiUpdate: (String?) -> Unit,
+    onCheckSmapixUpdate: () -> Unit
 ) {
     val hasRoot = rootState?.hasRoot == true
     val allReady = moduleState.connected &&
@@ -493,6 +709,17 @@ private fun HomeTabContent(
         hasRoot &&
         moduleState.gameVersion != null &&
         (!moduleState.enableSmapi || moduleState.hasSmapiZip)
+
+    val installedSmapiVersion = remember(moduleState.smapiLabel, rootState?.smapiMetaVersion) {
+        SmapiNetworkHelper.extractDottedVersion(rootState?.smapiMetaVersion)
+            ?: SmapiNetworkHelper.extractDottedVersion(moduleState.smapiLabel)
+    }
+
+    val smapiLatestAvailable = (smapiUpdateState as? UpdateUiState.Resolved)
+        ?.result as? ReleaseCheckResult.Available
+    val smapiHasUpdate = smapiLatestAvailable != null &&
+        installedSmapiVersion != null &&
+        SmapiNetworkHelper.compareDottedVersions(smapiLatestAvailable.latestVersion, installedSmapiVersion) > 0
 
     val badgeText = stringResource(
         when {
@@ -589,6 +816,16 @@ private fun HomeTabContent(
                         fontSize = 13.sp,
                         color = MiuixTheme.colorScheme.primary
                     )
+                } else if (smapiHasUpdate) {
+                    Text(
+                        text = stringResource(R.string.hint_smapi_update_banner, smapiLatestAvailable.latestVersion),
+                        modifier = Modifier
+                            .padding(top = 10.dp)
+                            .clickable { onOpenUrl(smapiLatestAvailable.releaseUrl) },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.primary
+                    )
                 } else if (moduleState.enableSmapi && !moduleState.hasSmapiZip) {
                     Text(
                         text = stringResource(R.string.hint_nexus_download_import),
@@ -607,7 +844,7 @@ private fun HomeTabContent(
                     ) {
                         TextButton(
                             text = stringResource(R.string.btn_download_smapi),
-                            onClick = onOpenNexus,
+                            onClick = { onOpenUrl(SmapiNetworkHelper.URL_NEXUS_SMAPI) },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.textButtonColors()
                         )
@@ -653,11 +890,17 @@ private fun HomeTabContent(
                         onClick = onRequestRoot
                     )
                 }
-                val smapiSummary = if (moduleState.hasSmapiZip) {
-                    val label = moduleState.smapiLabel.ifEmpty {
-                        stringResource(R.string.pref_smapi_zip_imported_default)
+                val installedDisplay = buildString {
+                    val ver = installedSmapiVersion
+                        ?: moduleState.smapiLabel.ifEmpty { stringResource(R.string.pref_smapi_zip_imported_default) }
+                    append(ver)
+                    val build = rootState?.smapiMetaBuildCode
+                    if (!build.isNullOrEmpty()) {
+                        append(" (Build ").append(build).append(')')
                     }
-                    stringResource(R.string.pref_smapi_zip_summary_imported, label)
+                }
+                val smapiSummary = if (moduleState.hasSmapiZip) {
+                    stringResource(R.string.pref_smapi_zip_summary_imported, installedDisplay)
                 } else {
                     stringResource(R.string.pref_smapi_zip_summary_empty)
                 }
@@ -666,10 +909,25 @@ private fun HomeTabContent(
                     summary = smapiSummary,
                     onClick = onImportSmapiZip
                 )
+                val smapiUpdateSummary = formatUpdateSummary(
+                    state = smapiUpdateState,
+                    currentVersion = installedSmapiVersion
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.pref_smapi_update_title),
+                    summary = smapiUpdateSummary,
+                    onClick = {
+                        if (smapiHasUpdate) {
+                            onOpenUrl(smapiLatestAvailable.releaseUrl)
+                        } else {
+                            onCheckSmapiUpdate(installedSmapiVersion)
+                        }
+                    }
+                )
                 ArrowPreference(
                     title = stringResource(R.string.pref_get_smapi_title),
                     summary = stringResource(R.string.pref_get_smapi_summary),
-                    onClick = onOpenNexus
+                    onClick = { onOpenUrl(SmapiNetworkHelper.URL_NEXUS_SMAPI) }
                 )
                 SwitchPreference(
                     title = stringResource(R.string.pref_enable_smapi_title),
@@ -685,25 +943,54 @@ private fun HomeTabContent(
         }
 
         item(key = "about-card") {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                insideMargin = PaddingValues(16.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = stringResource(R.string.about_author),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MiuixTheme.colorScheme.onSurfaceContainer
-                    )
-                    Text(
-                        text = stringResource(R.string.about_based_on),
-                        fontSize = 13.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
-                }
+            val smapixAvailable = (smapixUpdateState as? UpdateUiState.Resolved)
+                ?.result as? ReleaseCheckResult.Available
+            val smapixHasUpdate = smapixAvailable != null &&
+                SmapiNetworkHelper.compareDottedVersions(smapixAvailable.latestVersion, BuildConfig.VERSION_NAME) > 0
+            val smapixSummaryStatus = formatUpdateSummary(
+                state = smapixUpdateState,
+                currentVersion = BuildConfig.VERSION_NAME
+            )
+            Card(modifier = Modifier.fillMaxWidth()) {
+                ArrowPreference(
+                    title = stringResource(R.string.about_smapix_version_title),
+                    summary = stringResource(
+                        R.string.about_smapix_version_summary,
+                        BuildConfig.VERSION_NAME,
+                        BuildConfig.VERSION_CODE,
+                        smapixSummaryStatus
+                    ),
+                    onClick = {
+                        if (smapixHasUpdate) {
+                            onOpenUrl(smapixAvailable.releaseUrl)
+                        } else {
+                            onCheckSmapixUpdate()
+                        }
+                    }
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.about_smapix_repo_title),
+                    summary = stringResource(R.string.about_author),
+                    onClick = { onOpenUrl(SmapiNetworkHelper.URL_SMAPIX_REPO) }
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun formatUpdateSummary(state: UpdateUiState, currentVersion: String?): String = when (state) {
+    UpdateUiState.Idle -> stringResource(R.string.update_tap_to_check)
+    UpdateUiState.Checking -> stringResource(R.string.update_checking)
+    is UpdateUiState.Resolved -> when (val res = state.result) {
+        is ReleaseCheckResult.Available -> when {
+            currentVersion == null -> stringResource(R.string.update_latest_info, res.latestVersion)
+            SmapiNetworkHelper.compareDottedVersions(res.latestVersion, currentVersion) > 0 ->
+                stringResource(R.string.update_new_available, res.latestVersion)
+            else -> stringResource(R.string.update_up_to_date, res.latestVersion)
+        }
+        is ReleaseCheckResult.NoPublishedRelease -> stringResource(R.string.update_no_release)
+        is ReleaseCheckResult.Failed -> stringResource(R.string.update_failed, res.message)
     }
 }
 
@@ -718,12 +1005,60 @@ private fun ModsTabContent(
     onInstallModZip: () -> Unit,
     onToggleMod: (InstalledModInfo, Boolean) -> Unit,
     onDeleteMod: (InstalledModInfo) -> Unit,
+    onOpenModConfig: (InstalledModInfo) -> Unit,
     onRequestRoot: () -> Unit,
     onRefresh: () -> Unit
 ) {
+    val context = LocalContext.current
     val hasRoot = rootState?.hasRoot == true
     val mods = rootState?.mods.orEmpty()
     val enabledCount = mods.count { it.enabled }
+
+    val uiPrefs = remember(context) { context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var sortMode by remember {
+        mutableStateOf(
+            ModSortMode.entries.getOrNull(uiPrefs.getInt(KEY_MOD_SORT_MODE, 0)) ?: ModSortMode.Status
+        )
+    }
+    var sortDescending by remember {
+        mutableStateOf(uiPrefs.getBoolean(KEY_MOD_SORT_DESC, true))
+    }
+
+    val visibleMods = remember(mods, searchQuery, sortMode, sortDescending) {
+        val q = searchQuery.trim()
+        val filtered = if (q.isEmpty()) {
+            mods
+        } else {
+            mods.filter { mod ->
+                mod.displayName.contains(q, ignoreCase = true) ||
+                    mod.folderName.contains(q, ignoreCase = true) ||
+                    mod.author.contains(q, ignoreCase = true) ||
+                    mod.uniqueId.contains(q, ignoreCase = true)
+            }
+        }
+        val baseComparator: Comparator<InstalledModInfo> = when (sortMode) {
+            ModSortMode.Status -> compareBy<InstalledModInfo> { it.enabled }
+                .thenByDescending(String.CASE_INSENSITIVE_ORDER) { it.displayName }
+            ModSortMode.Name -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
+            ModSortMode.Date -> compareBy<InstalledModInfo> { it.modifiedEpochSec }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
+        }
+        val comparator = if (sortMode == ModSortMode.Status) {
+            if (sortDescending) {
+                compareByDescending<InstalledModInfo> { it.enabled }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
+            } else {
+                compareBy<InstalledModInfo> { it.enabled }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
+            }
+        } else if (sortDescending) {
+            baseComparator.reversed()
+        } else {
+            baseComparator
+        }
+        filtered.sortedWith(comparator)
+    }
 
     var activeMod by remember { mutableStateOf<InstalledModInfo?>(null) }
     var showModDialog by remember { mutableStateOf(false) }
@@ -800,13 +1135,80 @@ private fun ModsTabContent(
             }
         }
 
+        if (hasRoot && mods.isNotEmpty()) {
+            item(key = "mods-search-sort") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = stringResource(R.string.mods_search_label),
+                        useLabelAsPlaceholder = true,
+                        singleLine = true,
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                Text(
+                                    text = stringResource(R.string.btn_clear),
+                                    fontSize = 13.sp,
+                                    color = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clickable { searchQuery = "" }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        val sortLabels = ModSortMode.entries.map { stringResource(it.labelRes) }
+                        OverlayDropdownPreference(
+                            title = stringResource(R.string.mods_sort_title),
+                            items = sortLabels,
+                            selectedIndex = sortMode.ordinal,
+                            onSelectedIndexChange = { idx ->
+                                val next = ModSortMode.entries[idx]
+                                if (next == sortMode) {
+                                    sortDescending = !sortDescending
+                                    uiPrefs.edit { putBoolean(KEY_MOD_SORT_DESC, sortDescending) }
+                                } else {
+                                    sortMode = next
+                                    sortDescending = next != ModSortMode.Name
+                                    uiPrefs.edit {
+                                        putInt(KEY_MOD_SORT_MODE, next.ordinal)
+                                        putBoolean(KEY_MOD_SORT_DESC, sortDescending)
+                                    }
+                                }
+                            }
+                        )
+                        SwitchPreference(
+                            title = stringResource(
+                                if (sortDescending) R.string.mods_sort_order_desc else R.string.mods_sort_order_asc
+                            ),
+                            checked = sortDescending,
+                            onCheckedChange = { desc ->
+                                sortDescending = desc
+                                uiPrefs.edit { putBoolean(KEY_MOD_SORT_DESC, desc) }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
         if (hasRoot) {
             item(key = "mods-section-title") {
-                SectionTitle(
-                    text = stringResource(
-                        if (mods.isEmpty()) R.string.mods_list_empty_title else R.string.mods_list_title
+                val title = when {
+                    mods.isEmpty() -> stringResource(R.string.mods_list_empty_title)
+                    searchQuery.isNotBlank() -> pluralStringResource(
+                        R.plurals.mods_filtered_count,
+                        mods.size,
+                        visibleMods.size,
+                        mods.size
                     )
-                )
+                    else -> stringResource(R.string.mods_list_title)
+                }
+                SectionTitle(text = title)
             }
 
             if (mods.isEmpty()) {
@@ -822,10 +1224,23 @@ private fun ModsTabContent(
                         )
                     }
                 }
+            } else if (visibleMods.isEmpty()) {
+                item(key = "mods-no-match-card") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        insideMargin = PaddingValues(16.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.mods_no_match, searchQuery.trim()),
+                            fontSize = 13.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
+                }
             } else {
                 item(key = "mods-list-card") {
                     Card(modifier = Modifier.fillMaxWidth()) {
-                        mods.forEachIndexed { index, mod ->
+                        visibleMods.forEachIndexed { index, mod ->
                             if (index > 0) {
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             }
@@ -878,6 +1293,10 @@ private fun ModsTabContent(
             if (m.author.isNotEmpty()) {
                 if (isNotEmpty()) append(" · ")
                 append(m.author)
+            }
+            if (m.modifiedEpochSec > 0L) {
+                if (isNotEmpty()) append(" · ")
+                append(formatEpochDate(m.modifiedEpochSec))
             }
             if (m.uniqueId.isNotEmpty()) {
                 if (isNotEmpty()) append('\n')
@@ -932,7 +1351,7 @@ private fun ModsTabContent(
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.textButtonColors(
                                 color = MiuixTheme.colorScheme.error,
-                                textColor = MiuixTheme.colorScheme.onPrimary
+                                textColor = MiuixTheme.colorScheme.onError
                             )
                         )
                     }
@@ -942,6 +1361,15 @@ private fun ModsTabContent(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         TextButton(
+                            text = stringResource(R.string.btn_edit_config),
+                            onClick = {
+                                showModDialog = false
+                                onOpenModConfig(dialogMod)
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.textButtonColorsPrimary()
+                        )
+                        TextButton(
                             text = stringResource(if (dialogMod.enabled) R.string.btn_disable else R.string.btn_enable),
                             onClick = {
                                 showModDialog = false
@@ -950,6 +1378,12 @@ private fun ModsTabContent(
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.textButtonColors()
                         )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         TextButton(
                             text = stringResource(R.string.btn_delete),
                             onClick = { confirmDelete = true },
@@ -959,14 +1393,13 @@ private fun ModsTabContent(
                                 textColor = MiuixTheme.colorScheme.error
                             )
                         )
+                        TextButton(
+                            text = stringResource(R.string.btn_close),
+                            onClick = { showModDialog = false },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.textButtonColors()
+                        )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(
-                        text = stringResource(R.string.btn_close),
-                        onClick = { showModDialog = false },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.textButtonColorsPrimary()
-                    )
                 }
             }
         }
@@ -979,12 +1412,19 @@ private fun LogsTabContent(
     scrollBehavior: top.yukonga.miuix.kmp.basic.ScrollBehavior,
     contentPadding: PaddingValues,
     rootState: RootStardewState?,
+    logUploading: Boolean,
+    uploadedLogResult: LogUploadResult?,
     onRequestRoot: () -> Unit,
-    onCopyLog: (String, String) -> Unit,
+    onCopyFullLog: (String, Boolean, String) -> Unit,
+    onUploadSmapiLog: () -> Unit,
+    onDismissUploadDialog: () -> Unit,
+    onCopyShareLink: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
     onRefresh: () -> Unit
 ) {
     val hasRoot = rootState?.hasRoot == true
     var source by rememberSaveable { mutableStateOf(LogSource.Smapi) }
+    var filterOption by rememberSaveable { mutableStateOf(LogFilterOption.All) }
     val sourceLabel = stringResource(source.labelRes)
 
     val activeLogText = when (source) {
@@ -992,8 +1432,23 @@ private fun LogsTabContent(
         LogSource.Bootstrap -> rootState?.bootstrapLog
     }
 
-    val logLines = remember(activeLogText) {
-        activeLogText?.lines().orEmpty()
+    val parsedLines = remember(activeLogText) {
+        LogParser.parseLines(activeLogText)
+    }
+
+    val severityCounts = remember(parsedLines) {
+        parsedLines.groupingBy { it.severity }.eachCount()
+    }
+
+    val matchingLines = remember(parsedLines, filterOption) {
+        val targetSeverity = filterOption.severity
+        if (targetSeverity == null) parsedLines
+        else parsedLines.filter { it.severity == targetSeverity }
+    }
+
+    val isTruncatedPreview = matchingLines.size > MAX_DISPLAY_LOG_LINES
+    val displayLines = remember(matchingLines, isTruncatedPreview) {
+        if (isTruncatedPreview) matchingLines.takeLast(MAX_DISPLAY_LOG_LINES) else matchingLines
     }
 
     LazyColumn(
@@ -1029,6 +1484,54 @@ private fun LogsTabContent(
                     }
                 }
 
+                if (hasRoot && parsedLines.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LogFilterOption.entries.forEach { option ->
+                            val selected = filterOption == option
+                            val count = if (option.severity == null) {
+                                parsedLines.size
+                            } else {
+                                severityCounts[option.severity] ?: 0
+                            }
+                            if (option == LogFilterOption.All || count > 0 || selected) {
+                                val bgColor = if (selected) {
+                                    MiuixTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    MiuixTheme.colorScheme.secondaryContainer
+                                }
+                                val fgColor = if (selected) {
+                                    MiuixTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MiuixTheme.colorScheme.onSecondaryContainer
+                                }
+                                Card(
+                                    colors = CardDefaults.defaultColors(color = bgColor, contentColor = fgColor),
+                                    cornerRadius = 10.dp,
+                                    insideMargin = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.clickable { filterOption = option }
+                                ) {
+                                    Text(
+                                        text = if (option == LogFilterOption.All) {
+                                            stringResource(option.labelRes)
+                                        } else {
+                                            "${stringResource(option.labelRes)} ($count)"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = fgColor
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1046,14 +1549,24 @@ private fun LogsTabContent(
                         TextButton(
                             text = stringResource(R.string.btn_copy_log),
                             onClick = {
-                                if (!activeLogText.isNullOrBlank()) {
-                                    onCopyLog(sourceLabel, activeLogText)
+                                val text = activeLogText.orEmpty()
+                                if (text.isNotBlank()) {
+                                    onCopyFullLog(sourceLabel, source == LogSource.Bootstrap, text)
                                 }
                             },
                             enabled = !activeLogText.isNullOrBlank(),
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.textButtonColors()
                         )
+                        if (source == LogSource.Smapi) {
+                            TextButton(
+                                text = stringResource(if (logUploading) R.string.btn_uploading else R.string.btn_upload_log),
+                                onClick = onUploadSmapiLog,
+                                enabled = !logUploading && !activeLogText.isNullOrBlank(),
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.textButtonColorsPrimary()
+                            )
+                        }
                     }
                     TextButton(
                         text = stringResource(R.string.btn_refresh),
@@ -1091,7 +1604,7 @@ private fun LogsTabContent(
                 }
             }
 
-            logLines.isEmpty() -> item(key = "logs-empty") {
+            parsedLines.isEmpty() -> item(key = "logs-empty") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     insideMargin = PaddingValues(16.dp)
@@ -1104,23 +1617,48 @@ private fun LogsTabContent(
                 }
             }
 
+            displayLines.isEmpty() -> item(key = "logs-filter-empty") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    insideMargin = PaddingValues(16.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.logs_filter_empty),
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
+            }
+
             else -> item(key = "logs-body") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     insideMargin = PaddingValues(14.dp)
                 ) {
+                    if (isTruncatedPreview) {
+                        Text(
+                            text = pluralStringResource(
+                                R.plurals.logs_truncated_banner,
+                                MAX_DISPLAY_LOG_LINES,
+                                MAX_DISPLAY_LOG_LINES
+                            ),
+                            fontSize = 11.sp,
+                            color = MiuixTheme.colorScheme.primary,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                    }
                     SelectionContainer {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            logLines.forEach { line ->
-                                val lineColor = when {
-                                    line.contains(" ERROR ", ignoreCase = true) ||
-                                        line.contains(" ERR]", ignoreCase = true) -> MiuixTheme.colorScheme.error
-                                    line.contains(" WARN ", ignoreCase = true) ||
-                                        line.contains(" WRN]", ignoreCase = true) -> Color(0xFFD97706)
-                                    else -> MiuixTheme.colorScheme.onSurfaceContainerVariant
+                            displayLines.forEach { entry ->
+                                val lineColor = when (entry.severity) {
+                                    LogSeverity.Error -> MiuixTheme.colorScheme.error
+                                    LogSeverity.Warn -> Color(0xFFD97706)
+                                    LogSeverity.Info -> MiuixTheme.colorScheme.primary
+                                    LogSeverity.Debug, LogSeverity.Trace -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    LogSeverity.Other -> MiuixTheme.colorScheme.onSurfaceContainerVariant
                                 }
                                 Text(
-                                    text = line.ifEmpty { " " },
+                                    text = entry.text.ifEmpty { " " },
                                     fontSize = 11.sp,
                                     lineHeight = 15.sp,
                                     fontFamily = FontFamily.Monospace,
@@ -1130,6 +1668,55 @@ private fun LogsTabContent(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    OverlayDialog(
+        show = uploadedLogResult != null,
+        title = if (uploadedLogResult?.reused == true) {
+            stringResource(R.string.log_share_title_reused)
+        } else {
+            stringResource(R.string.log_share_title_uploaded)
+        },
+        summary = uploadedLogResult?.let { res ->
+            stringResource(
+                if (res.reused) R.string.log_share_summary_reused else R.string.log_share_summary_uploaded,
+                res.url
+            )
+        },
+        onDismissRequest = onDismissUploadDialog
+    ) {
+        val url = uploadedLogResult?.url
+        if (url != null) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        text = stringResource(R.string.btn_copy_link),
+                        onClick = { onCopyShareLink(url) },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColors()
+                    )
+                    TextButton(
+                        text = stringResource(R.string.btn_open_browser),
+                        onClick = {
+                            onDismissUploadDialog()
+                            onOpenUrl(url)
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColorsPrimary()
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(
+                    text = stringResource(R.string.btn_close),
+                    onClick = onDismissUploadDialog,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.textButtonColors()
+                )
             }
         }
     }
@@ -1147,6 +1734,7 @@ private fun SectionTitle(text: String) {
 @Composable
 private fun buildModRowSummary(mod: InstalledModInfo): String {
     val disabledText = stringResource(R.string.mod_row_disabled)
+    val configBadge = stringResource(R.string.mod_row_has_config)
     val folderFallback = stringResource(R.string.mod_row_folder_fallback)
     return buildString {
         if (!mod.enabled) append(disabledText)
@@ -1158,10 +1746,23 @@ private fun buildModRowSummary(mod: InstalledModInfo): String {
             if (isNotEmpty()) append(" · ")
             append(mod.author)
         }
+        if (mod.hasConfigJson) {
+            if (isNotEmpty()) append(" · ")
+            append(configBadge)
+        }
+        if (mod.modifiedEpochSec > 0L) {
+            if (isNotEmpty()) append(" · ")
+            append(formatEpochDate(mod.modifiedEpochSec))
+        }
         if (isEmpty()) {
             append(if (mod.hasManifest) mod.folderName else folderFallback)
         }
     }
+}
+
+private fun formatEpochDate(epochSec: Long): String {
+    val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+    return fmt.format(Date(epochSec * 1000L))
 }
 
 private object TabIcons {

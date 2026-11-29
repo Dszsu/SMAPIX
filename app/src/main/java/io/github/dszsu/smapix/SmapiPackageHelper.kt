@@ -31,7 +31,15 @@ data class InstalledModInfo(
     val uniqueId: String,
     val description: String,
     val enabled: Boolean,
-    val hasManifest: Boolean
+    val hasManifest: Boolean,
+    val modifiedEpochSec: Long = 0L,
+    val hasConfigJson: Boolean = false
+)
+
+data class ModJsonFileEntry(
+    val relativePath: String,
+    val name: String,
+    val sizeBytes: Long
 )
 
 data class ModInstallResult(
@@ -44,7 +52,9 @@ data class RootStardewState(
     val hasRoot: Boolean,
     val mods: List<InstalledModInfo>,
     val latestLog: String?,
-    val bootstrapLog: String?
+    val bootstrapLog: String?,
+    val smapiMetaVersion: String? = null,
+    val smapiMetaBuildCode: String? = null
 )
 
 private data class ZipEntryData(
@@ -69,8 +79,22 @@ object SmapiPackageHelper {
         "/data/media/0/Android/data/${SmapiXposedModule.TARGET_PACKAGE}/files/Mods"
     private const val TARGET_SMAPI_LOG = "$TARGET_FILES_EXTERNAL/ErrorLogs/SMAPI-latest.txt"
     @SuppressLint("SdCardPath")
-    private const val TARGET_BOOTSTRAP_LOG =
-        "/data/user/0/${SmapiXposedModule.TARGET_PACKAGE}/files/smapix/bootstrap.log"
+    private const val TARGET_SMAPIX_DIR =
+        "/data/user/0/${SmapiXposedModule.TARGET_PACKAGE}/files/smapix"
+    @SuppressLint("SdCardPath")
+    private const val LEGACY_SMAPIX_DIR =
+        "/data/data/${SmapiXposedModule.TARGET_PACKAGE}/files/smapix"
+
+    private const val MARKER_ROOT_OK = "___SMAPIX_ROOT_OK___"
+    private const val MARKER_SMAPI_LOG = "___SMAPIX_SMAPI_LOG___"
+    private const val MARKER_BOOT_LOG = "___SMAPIX_BOOT_LOG___"
+    private const val MARKER_SMAPI_META = "___SMAPIX_SMAPI_META___"
+    private const val MAX_EDITABLE_JSON_BYTES = 1_048_576L
+
+    private val suFlagLock = Any()
+
+    @Volatile
+    private var cachedSuFlag: String? = null
 
     fun importSmapiZip(
         context: Context,
@@ -107,6 +131,13 @@ object SmapiPackageHelper {
 
             require(hasSmapiDll) { context.getString(R.string.err_zip_missing_smapi_dll) }
 
+            if (detectedVersion.isEmpty()) {
+                val archiveName = queryDisplayName(context, uri)?.substringBeforeLast('.')?.trim().orEmpty()
+                if (archiveName.contains("SMAPI", ignoreCase = true) || SmapiNetworkHelper.extractDottedVersion(archiveName) != null) {
+                    detectedVersion = archiveName
+                }
+            }
+
             val sizeBytes = cacheTmp.length()
             val stamp = "${sizeBytes}:${System.currentTimeMillis()}"
 
@@ -122,10 +153,11 @@ object SmapiPackageHelper {
                 }
             }
 
+            val label = detectedVersion.ifEmpty { "SMAPI-Android" }
             val prefs = activeService.getRemotePreferences(SmapiXposedModule.PREFS_CONFIG)
             prefs.edit {
                 putString(SmapiXposedModule.KEY_SMAPI_STAMP, stamp)
-                putString("smapi_version_label", detectedVersion.ifEmpty { "SMAPI-Android" })
+                putString("smapi_version_label", label)
             }
 
             ImportedSmapiInfo(
@@ -331,13 +363,26 @@ object SmapiPackageHelper {
     fun requestRootPermission(): Boolean =
         runSuCommand("id -u", timeoutMs = 4000)?.trim() == "0"
 
-    fun readRootStardewState(maxChars: Int = 20_000): RootStardewState {
+    fun readRootStardewState(maxChars: Int = 40_000): RootStardewState {
         val modsQ = shellQuote(TARGET_MODS_DIR)
         val smapiLogQ = shellQuote(TARGET_SMAPI_LOG)
-        val bootLogQ = shellQuote(TARGET_BOOTSTRAP_LOG)
+        val smapixDirsShell = listOf(TARGET_SMAPIX_DIR, LEGACY_SMAPIX_DIR)
+            .joinToString(" ") { shellQuote(it) }
 
         val script = buildString {
-            append("if [ \"$(id -u)\" = \"0\" ]; then echo '__ROOT_OK__'; ")
+            append("read_smapix_file() { ")
+            append($$"rel=\"$1\"; limit=\"${2:-0}\"; ")
+            append($$"for base in $$smapixDirsShell; do ")
+            append($$"if [ -f \"$base/$rel\" ]; then ")
+            append($$"if [ \"$limit\" -gt 0 ]; then tail -c \"$limit\" \"$base/$rel\" 2>/dev/null; else cat \"$base/$rel\" 2>/dev/null; fi; ")
+            append("return 0; fi; done; ")
+            append("if command -v nsenter >/dev/null 2>&1 && [ -d /proc/1/ns ]; then ")
+            append($$"for base in $$smapixDirsShell; do ")
+            append($$"if nsenter -t 1 -m -- test -f \"$base/$rel\" 2>/dev/null; then ")
+            append($$"if [ \"$limit\" -gt 0 ]; then nsenter -t 1 -m -- tail -c \"$limit\" \"$base/$rel\" 2>/dev/null; else nsenter -t 1 -m -- cat \"$base/$rel\" 2>/dev/null; fi; ")
+            append("return 0; fi; done; fi; ")
+            append("return 1; }; ")
+            append("if [ \"$(id -u)\" = \"0\" ]; then echo '$MARKER_ROOT_OK'; ")
             append("if [ -d $modsQ ]; then ")
             append("for d in $modsQ/* $modsQ/.*; do ")
             append($$"[ -d \"$d\" ] || continue; ")
@@ -355,28 +400,51 @@ object SmapiPackageHelper {
             append($$"head -c 4096 \"$m\" 2>/dev/null; ")
             append("echo ''; ")
             append("fi; ")
+            append("echo '__MOD_META__'; ")
+            append($$"if [ -f \"$d/config.json\" ] || [ -f \"$d/Config.json\" ]; then echo 'cfg=1'; else echo 'cfg=0'; fi; ")
+            append($$"mt=$(stat -c '%Y' \"$m\" 2>/dev/null || stat -c '%Y' \"$d\" 2>/dev/null || echo 0); ")
+            append($$"echo \"mtime=$mt\"; ")
             append("echo '__MOD_END__'; ")
             append("done; ")
             append("fi; ")
-            append("echo '__SMAPI_LOG__'; ")
+            append("echo '$MARKER_SMAPI_LOG'; ")
             append("if [ -f $smapiLogQ ]; then tail -c $maxChars $smapiLogQ 2>/dev/null; fi; ")
             append("echo ''; ")
-            append("echo '__BOOT_LOG__'; ")
-            append("if [ -f $bootLogQ ]; then tail -c $maxChars $bootLogQ 2>/dev/null; fi; ")
+            append("echo '$MARKER_BOOT_LOG'; ")
+            append("read_smapix_file 'bootstrap.log' $maxChars || true; ")
+            append("echo ''; ")
+            append("echo '$MARKER_SMAPI_META'; ")
+            append("read_smapix_file '.smapi_meta' 0 || true; ")
             append("fi")
         }
 
-        val out = runSuCommand(script, timeoutMs = 3500)
+        val out = runSuCommand(script, timeoutMs = 5000)
             ?: return RootStardewState(hasRoot = false, mods = emptyList(), latestLog = null, bootstrapLog = null)
-        if (!out.contains("__ROOT_OK__")) {
+        if (!out.contains(MARKER_ROOT_OK)) {
             return RootStardewState(hasRoot = false, mods = emptyList(), latestLog = null, bootstrapLog = null)
         }
 
-        val afterOk = out.substringAfter("__ROOT_OK__\n", "")
-        val modsBlock = afterOk.substringBefore("__SMAPI_LOG__")
-        val logsBlock = afterOk.substringAfter("__SMAPI_LOG__\n", "")
-        val rawSmapiLog = logsBlock.substringBefore("__BOOT_LOG__")
-        val rawBootLog = logsBlock.substringAfter("__BOOT_LOG__\n", "")
+        val afterOk = out.substringAfter("$MARKER_ROOT_OK\n", "")
+        val modsBlock = afterOk.substringBefore(MARKER_SMAPI_LOG)
+        val afterSmapiMarker = afterOk.substringAfter("$MARKER_SMAPI_LOG\n", "")
+        val rawSmapiLog = afterSmapiMarker.substringBefore(MARKER_BOOT_LOG)
+        val afterBootMarker = afterSmapiMarker.substringAfter("$MARKER_BOOT_LOG\n", "")
+        val rawBootLog = afterBootMarker.substringBefore(MARKER_SMAPI_META)
+        val rawMeta = afterBootMarker.substringAfter("$MARKER_SMAPI_META\n", "")
+
+        var metaVersion: String? = null
+        var metaBuildCode: String? = null
+        rawMeta.lines().forEach { line ->
+            val idx = line.indexOf('=')
+            if (idx > 0) {
+                val k = line.substring(0, idx).trim()
+                val v = line.substring(idx + 1).trim()
+                when (k) {
+                    "version" -> if (v.isNotEmpty()) metaVersion = v
+                    "buildCode" -> if (v.isNotEmpty() && v != "0") metaBuildCode = v
+                }
+            }
+        }
 
         val mods = parseModBlocks(modsBlock)
 
@@ -384,8 +452,142 @@ object SmapiPackageHelper {
             hasRoot = true,
             mods = mods,
             latestLog = formatTailLog(rawSmapiLog, maxChars),
-            bootstrapLog = formatTailLog(rawBootLog, maxChars)
+            bootstrapLog = formatTailLog(rawBootLog, maxChars),
+            smapiMetaVersion = metaVersion,
+            smapiMetaBuildCode = metaBuildCode
         )
+    }
+
+    fun readFullLogFile(context: Context, isBootstrap: Boolean): Result<String> = runCatching {
+        val script = if (!isBootstrap) {
+            val smapiLogQ = shellQuote(TARGET_SMAPI_LOG)
+            "if [ ! -f $smapiLogQ ]; then exit 2; fi; cat $smapiLogQ"
+        } else {
+            val smapixDirsShell = listOf(TARGET_SMAPIX_DIR, LEGACY_SMAPIX_DIR)
+                .joinToString(" ") { shellQuote(it) }
+            buildString {
+                append($$"for base in $$smapixDirsShell; do ")
+                append($$"if [ -f \"$base/bootstrap.log\" ]; then cat \"$base/bootstrap.log\"; exit 0; fi; ")
+                append("done; ")
+                append("if command -v nsenter >/dev/null 2>&1 && [ -d /proc/1/ns ]; then ")
+                append($$"for base in $$smapixDirsShell; do ")
+                append($$"if nsenter -t 1 -m -- test -f \"$base/bootstrap.log\" 2>/dev/null; then ")
+                append($$"nsenter -t 1 -m -- cat \"$base/bootstrap.log\"; exit 0; fi; ")
+                append("done; fi; exit 2")
+            }
+        }
+        val res = runSuCommandDetailed(script, timeoutMs = 8000, context = context)
+        check(res.exitCode == 0) {
+            if (res.exitCode == 2) context.getString(R.string.err_log_file_not_found)
+            else res.stderr.ifBlank { context.getString(R.string.err_read_log_failed) }
+        }
+        res.stdout.trimEnd('\r', '\n')
+    }
+
+    fun listModJsonFiles(context: Context, folderName: String): Result<List<ModJsonFileEntry>> = runCatching {
+        validateSingleFolderName(context, folderName)
+        val modDir = "$TARGET_MODS_DIR/$folderName"
+        val modDirQ = shellQuote(modDir)
+        val script = buildString {
+            append("if [ ! -d $modDirQ ]; then exit 2; fi; ")
+            append($$"find $$modDirQ -type f \\( -name '*.json' -o -name '*.JSON' \\) ! -path '*/.git/*' ! -path '*/__MACOSX/*' 2>/dev/null | ")
+            append("while IFS= read -r f; do ")
+            append($$"sz=$(stat -c '%s' \"$f\" 2>/dev/null || wc -c < \"$f\" 2>/dev/null || echo 0); ")
+            append($$"printf '%s\\t%s\\n' \"$sz\" \"$f\"; ")
+            append("done")
+        }
+        val res = runSuCommandDetailed(script, timeoutMs = 5000, context = context)
+        check(res.exitCode == 0) {
+            when (res.exitCode) {
+                2 -> context.getString(R.string.err_mod_folder_not_found)
+                else -> res.stderr.ifBlank { context.getString(R.string.err_operation_failed_detail, res.exitCode) }
+            }
+        }
+
+        val prefix = "$modDir/"
+        res.stdout.lineSequence()
+            .filter { it.contains('\t') }
+            .mapNotNull { line ->
+                val tab = line.indexOf('\t')
+                val size = line.substring(0, tab).trim().toLongOrNull() ?: 0L
+                val absPath = line.substring(tab + 1).trimEnd('\r')
+                if (!absPath.startsWith(prefix)) return@mapNotNull null
+                val rel = absPath.removePrefix(prefix)
+                if (rel.isEmpty()) return@mapNotNull null
+                ModJsonFileEntry(
+                    relativePath = rel,
+                    name = rel.substringAfterLast('/'),
+                    sizeBytes = size
+                )
+            }
+            .sortedWith(
+                compareBy<ModJsonFileEntry> { entry ->
+                    when {
+                        entry.relativePath.equals("config.json", ignoreCase = true) -> 0
+                        entry.relativePath.equals("manifest.json", ignoreCase = true) -> 2
+                        else -> 1
+                    }
+                }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.relativePath }
+            )
+            .toList()
+    }
+
+    fun readModJsonFile(context: Context, folderName: String, relativePath: String): Result<String> = runCatching {
+        validateSingleFolderName(context, folderName)
+        validateJsonRelativePath(context, relativePath)
+        val fileQ = shellQuote("$TARGET_MODS_DIR/$folderName/$relativePath")
+        val script = buildString {
+            append("if [ ! -f $fileQ ]; then exit 2; fi; ")
+            append("sz=$(stat -c '%s' $fileQ 2>/dev/null || wc -c < $fileQ 2>/dev/null || echo 0); ")
+            append($$"if [ \"$sz\" -gt $$MAX_EDITABLE_JSON_BYTES ]; then exit 3; fi; ")
+            append("cat $fileQ")
+        }
+        val res = runSuCommandDetailed(script, timeoutMs = 5000, context = context)
+        check(res.exitCode == 0) {
+            when (res.exitCode) {
+                2 -> context.getString(R.string.err_config_file_not_found)
+                3 -> context.getString(R.string.err_config_file_too_large)
+                else -> res.stderr.ifBlank { context.getString(R.string.err_operation_failed_detail, res.exitCode) }
+            }
+        }
+        res.stdout
+    }
+
+    fun writeModJsonFile(
+        context: Context,
+        folderName: String,
+        relativePath: String,
+        content: String
+    ): Result<Unit> = runCatching {
+        validateSingleFolderName(context, folderName)
+        validateJsonRelativePath(context, relativePath)
+        val tmpFile = File(context.cacheDir, "mod_cfg_${System.currentTimeMillis()}.json.tmp")
+        try {
+            tmpFile.writeText(content, Charsets.UTF_8)
+            val tmpQ = shellQuote(tmpFile.absolutePath)
+            val dstQ = shellQuote("$TARGET_MODS_DIR/$folderName/$relativePath")
+            val realDstQ = shellQuote("$REAL_MODS_DIR/$folderName/$relativePath")
+            val realModsQ = shellQuote(REAL_MODS_DIR)
+            val modsQ = shellQuote(TARGET_MODS_DIR)
+            val script = buildString {
+                append("set -e; ")
+                append("dst_dir=$(dirname $dstQ); ")
+                append($$"mkdir -p \"$dst_dir\"; ")
+                append($$"ug=$(stat -c '%u:%g' $$realModsQ 2>/dev/null || stat -c '%u:%g' $$modsQ 2>/dev/null || true); ")
+                append("cp $tmpQ $dstQ; ")
+                append("chmod 0660 $dstQ 2>/dev/null || true; ")
+                append($$"if [ -n \"$ug\" ] && [ -e $$realDstQ ]; then ")
+                append($$"chown \"$ug\" $$realDstQ 2>/dev/null || true; ")
+                append("chmod 0660 $realDstQ 2>/dev/null || true; ")
+                append("fi")
+            }
+            val res = runSuCommandDetailed(script, timeoutMs = 5000, context = context)
+            check(res.exitCode == 0) {
+                res.stderr.ifBlank { context.getString(R.string.err_save_config_failed, res.exitCode) }
+            }
+        } finally {
+            tmpFile.delete()
+        }
     }
 
     private fun parseModBlocks(modsBlock: String): List<InstalledModInfo> {
@@ -406,7 +608,23 @@ object SmapiPackageHelper {
 
             val rest = if (nl >= 0) chunk.substring(nl + 1) else ""
             val hasManifest = rest.startsWith("__HAS_MANIFEST__\n")
-            val manifestRaw = if (hasManifest) rest.removePrefix("__HAS_MANIFEST__\n") else ""
+            val manifestRaw = when {
+                !hasManifest -> ""
+                rest.contains("__MOD_META__\n") ->
+                    rest.removePrefix("__HAS_MANIFEST__\n").substringBefore("__MOD_META__\n")
+                else -> rest.removePrefix("__HAS_MANIFEST__\n")
+            }
+            val metaBlock = rest.substringAfter("__MOD_META__\n", "")
+            var hasConfigJson = false
+            var modifiedEpochSec = 0L
+            metaBlock.lineSequence().forEach { line ->
+                val trimmed = line.trim()
+                when {
+                    trimmed == "cfg=1" -> hasConfigJson = true
+                    trimmed.startsWith("mtime=") -> modifiedEpochSec = trimmed.removePrefix("mtime=").toLongOrNull() ?: 0L
+                }
+            }
+
             val fields = if (hasManifest) parseManifestLenient(manifestRaw) else ModManifestFields()
             val enabled = !folderName.startsWith(".")
             val cleanName = folderName.removePrefix(".")
@@ -420,7 +638,9 @@ object SmapiPackageHelper {
                     uniqueId = fields.uniqueId,
                     description = fields.description,
                     enabled = enabled,
-                    hasManifest = hasManifest
+                    hasManifest = hasManifest,
+                    modifiedEpochSec = modifiedEpochSec,
+                    hasConfigJson = hasConfigJson
                 )
             )
         }
@@ -512,6 +732,18 @@ object SmapiPackageHelper {
         ) { context.getString(R.string.err_invalid_folder_name) }
     }
 
+    private fun validateJsonRelativePath(context: Context, relativePath: String) {
+        val segments = relativePath.split('/')
+        require(
+            relativePath.isNotEmpty() &&
+                !relativePath.startsWith('/') &&
+                !relativePath.contains('\\') &&
+                !relativePath.contains('\u0000') &&
+                relativePath.endsWith(".json", ignoreCase = true) &&
+                segments.none { it.isEmpty() || it == "." || it == ".." }
+        ) { context.getString(R.string.err_invalid_config_path) }
+    }
+
     private fun parseManifestLenient(raw: String): ModManifestFields {
         if (raw.isBlank()) return ModManifestFields()
         return runCatching {
@@ -541,8 +773,8 @@ object SmapiPackageHelper {
         }
     }
 
-    // SMAPI manifest.json often uses JSON5 line/block comments and trailing commas.
-    private fun stripJsonCommentsAndTrailingCommas(input: String): String {
+    // SMAPI manifest.json and config.json may use JSON5 line/block comments and trailing commas.
+    internal fun stripJsonCommentsAndTrailingCommas(input: String): String {
         val noComments = StringBuilder(input.length)
         var i = 0
         var inString = false
@@ -634,8 +866,46 @@ object SmapiPackageHelper {
             if (res.exitCode == 0) res.stdout else null
         }.getOrNull()
 
+    private fun buildSuArgs(flag: String, cmd: String): List<String> =
+        if (flag.isEmpty()) listOf("su", "-c", cmd) else listOf("su", flag, "-c", cmd)
+
+    private fun resolveWorkingSuFlag(timeoutMs: Long): String {
+        cachedSuFlag?.let { return it }
+        synchronized(suFlagLock) {
+            cachedSuFlag?.let { return it }
+            val probeCmd =
+                "if [ \"$(id -u)\" = \"0\" ]; then " +
+                    "if [ -d '/data/user/0/com.android.systemui' ] || [ -d '/data/data/com.android.systemui' ]; then echo GLOBAL; else echo ISOLATED; fi; " +
+                    "fi"
+            var firstRootFlag: String? = null
+            for (flag in listOf("-mm", "-M", "--mount-master", "")) {
+                val res = runCatching { executeSuProcess(buildSuArgs(flag, probeCmd), timeoutMs) }.getOrNull()
+                if (res != null && res.exitCode == 0) {
+                    val tag = res.stdout.trim()
+                    if (tag == "GLOBAL") {
+                        cachedSuFlag = flag
+                        return flag
+                    }
+                    if (tag == "ISOLATED" && firstRootFlag == null) {
+                        firstRootFlag = flag
+                    }
+                }
+            }
+            if (firstRootFlag != null) {
+                cachedSuFlag = firstRootFlag
+                return firstRootFlag
+            }
+            return ""
+        }
+    }
+
     private fun runSuCommandDetailed(cmd: String, timeoutMs: Long, context: Context? = null): SuResult {
-        val proc = ProcessBuilder("su", "-c", cmd).start()
+        val flag = resolveWorkingSuFlag(minOf(timeoutMs, 3000L))
+        return executeSuProcess(buildSuArgs(flag, cmd), timeoutMs, context)
+    }
+
+    private fun executeSuProcess(args: List<String>, timeoutMs: Long, context: Context? = null): SuResult {
+        val proc = ProcessBuilder(args).start()
         var stdout = ""
         var stderr = ""
         val outThread = Thread { stdout = proc.inputStream.bufferedReader().readText() }.apply { start() }

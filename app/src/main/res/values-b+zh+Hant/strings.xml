@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_description">SMAPIX by Dszsu · 基於 SMAPILoader (NRTnarathip)</string>
+    <string name="app_description">SMAPIX by Dszsu · 基於 SMAPI Launcher (NRTnarathip)</string>
 
     <string name="tab_home_nav">主頁</string>
     <string name="tab_mods_title">模組</string>
@@ -32,6 +32,7 @@
     <string name="msg_game_not_found">未偵測到星露谷物語 (%1$s)</string>
     <string name="msg_open_browser_failed">無法開啟瀏覽器</string>
     <string name="msg_log_copied">已複製日誌</string>
+    <string name="msg_link_copied">已複製連結</string>
 
     <string name="status_framework_inactive">未啟用 LSPosed 模組</string>
     <string name="badge_inactive">未啟用</string>
@@ -53,8 +54,9 @@
     <string name="subline_game_not_installed">未安裝</string>
     <string name="subline_root_granted">Root 已授權</string>
     <string name="subline_root_denied">Root 未授權</string>
+    <string name="hint_smapi_update_banner">發現 SMAPI 新版本：%1$s</string>
 
-    <string name="hint_nexus_download_import">Nexus Mods → Files 下載 zip，於下方匯入</string>
+    <string name="hint_nexus_download_import">前往 Nexus Mods → Files 或 GitHub Releases 下載 zip，並於下方匯入</string>
     <string name="btn_download_smapi">下載 SMAPI</string>
     <string name="btn_launch_game">啟動星露谷</string>
     <string name="btn_launch_smapi">啟動星露谷 (SMAPI)</string>
@@ -69,14 +71,28 @@
     <string name="pref_smapi_zip_imported_default">已匯入</string>
     <string name="pref_smapi_zip_summary_imported">%1$s · 點擊更換</string>
     <string name="pref_smapi_zip_summary_empty">未匯入 · 點擊選擇 zip</string>
+    <string name="pref_smapi_update_title">SMAPI 更新偵測</string>
     <string name="pref_get_smapi_title">取得 SMAPI for Android</string>
     <string name="pref_get_smapi_summary">Nexus Mods → Files 下載 zip</string>
     <string name="pref_enable_smapi_title">啟用 SMAPI</string>
     <string name="pref_enable_smapi_summary">開啟注入模組，關閉執行原版</string>
 
+    <string name="update_checking">正在檢查最新版本…</string>
+    <string name="update_up_to_date">已是最新 (%1$s)</string>
+    <string name="update_latest_info">最新：%1$s · 點擊重新檢查</string>
+    <string name="update_new_available">發現新版本：%1$s · 點擊開啟發佈頁</string>
+    <string name="update_no_release">GitHub 暫未發佈正式 Release · 點擊重新整理</string>
+    <string name="update_tap_to_check">點擊檢查 GitHub Releases 更新</string>
+    <string name="update_failed">檢查失敗 (%1$s) · 點擊重試</string>
+    <string name="msg_update_already_latest">目前已是最新版本 (%1$s)</string>
+    <string name="msg_update_found">發現新版本：%1$s</string>
+    <string name="msg_update_check_failed">檢查更新失敗: %1$s</string>
+
     <string name="section_about">關於</string>
     <string name="about_author">作者: Dszsu</string>
-    <string name="about_based_on">基於 SMAPILoader (NRTnarathip)</string>
+    <string name="about_smapix_version_title">SMAPIX 更新偵測</string>
+    <string name="about_smapix_version_summary">目前 v%1$s (%2$d) · %3$s</string>
+    <string name="about_smapix_repo_title">SMAPIX 儲存庫</string>
 
     <string name="mods_checking_root">正在偵測 Root 權限…</string>
     <string name="mods_need_root">安裝與管理模組需要 Root 權限</string>
@@ -84,18 +100,31 @@
     <plurals name="mods_count_summary">
         <item quantity="other">已安裝 %1$d 個模組 · 已啟用 %2$d 個</item>
     </plurals>
+    <plurals name="mods_filtered_count">
+        <item quantity="other">目前顯示 %1$d / %2$d 個模組</item>
+    </plurals>
     <string name="mods_install_hint">選取 .zip 模組壓縮包自動識別 manifest.json 並解壓至 Mods 目錄</string>
+    <string name="mods_search_label">搜尋模組（名稱、目錄、作者、ID）</string>
+    <string name="btn_clear">清除</string>
+    <string name="mods_sort_title">模組排序</string>
+    <string name="mods_sort_status">啟用狀態與名稱</string>
+    <string name="mods_sort_name">名稱</string>
+    <string name="mods_sort_date">修改時間</string>
+    <string name="mods_sort_order_desc">降冪</string>
+    <string name="mods_sort_order_asc">升冪</string>
+    <string name="mods_no_match">沒有符合「%1$s」的模組。</string>
     <string name="btn_grant_root">授予 Root</string>
     <string name="btn_processing">處理中…</string>
     <string name="btn_install_mod_zip">安裝模組 (.zip)</string>
     <string name="btn_refresh">重新整理</string>
     <string name="mods_list_empty_title">模組列表</string>
-    <string name="mods_list_title">模組列表 · 點擊檢視或刪除</string>
+    <string name="mods_list_title">模組列表 · 點擊檢視、設定或刪除</string>
     <string name="mods_empty_desc">Mods 目錄為空，點擊上方「安裝模組 (.zip)」即可直接安裝。</string>
 
     <string name="mod_dialog_version">版本 %1$s</string>
     <string name="mod_dialog_folder">目錄：Mods/%1$s</string>
     <string name="mod_dialog_confirm_delete">將徹底刪除 Mods/%1$s，確認繼續？</string>
+    <string name="btn_edit_config">編輯設定</string>
     <string name="btn_cancel">取消</string>
     <string name="btn_confirm_delete">確認刪除</string>
     <string name="btn_disable">停用</string>
@@ -104,12 +133,55 @@
     <string name="btn_close">關閉</string>
 
     <string name="mod_row_disabled">已停用</string>
+    <string name="mod_row_has_config">config.json</string>
     <string name="mod_row_folder_fallback">模組目錄</string>
 
     <string name="btn_copy_log">複製日誌</string>
+    <string name="btn_upload_log">上傳</string>
+    <string name="btn_uploading">上傳中…</string>
     <string name="logs_loading">正在讀取日誌…</string>
     <string name="logs_no_root">授予 Root 權限後可檢視 SMAPI-latest.txt 與引導日誌。</string>
     <string name="logs_empty">暫無%1$s，啟動一次星露谷後會在此產生紀錄。</string>
+    <string name="logs_filter_all">全部</string>
+    <string name="logs_filter_error">錯誤</string>
+    <string name="logs_filter_warn">警告</string>
+    <string name="logs_filter_info">資訊</string>
+    <string name="logs_filter_debug">偵錯</string>
+    <string name="logs_filter_trace">追蹤</string>
+    <string name="logs_filter_empty">目前篩選層級下沒有符合的日誌行。</string>
+    <plurals name="logs_truncated_banner">
+        <item quantity="other">僅預覽最新 %1$d 行符合日誌（複製／上傳仍使用完整日誌檔）。</item>
+    </plurals>
+    <string name="log_share_title_uploaded">SMAPI 日誌已上傳</string>
+    <string name="log_share_title_reused">已重複使用上次分享連結</string>
+    <string name="log_share_summary_reused">日誌內容自上次上傳以來無變更，已沿用連結：\n%1$s</string>
+    <string name="log_share_summary_uploaded">已上傳至 smapi.io：\n%1$s</string>
+    <string name="msg_upload_failed">上傳失敗: %1$s</string>
+    <string name="btn_copy_link">複製連結</string>
+    <string name="btn_open_browser">開啟連結</string>
+
+    <string name="btn_back">返回</string>
+    <string name="btn_save">儲存</string>
+    <string name="btn_saving">儲存中…</string>
+    <string name="btn_discard">捨棄</string>
+    <string name="btn_format_json">格式化 JSON</string>
+    <string name="config_loading_files">正在讀取模組 JSON 檔案…</string>
+    <string name="config_loading_content">正在讀取檔案內容…</string>
+    <string name="config_no_json_files">此模組目錄下未找到 .json 檔案。</string>
+    <string name="config_file_label">JSON 檔案</string>
+    <string name="config_file_meta">%1$s · %2$s</string>
+    <string name="config_mode_form">表單</string>
+    <string name="config_mode_raw">原始 JSON</string>
+    <string name="config_raw_label">JSON 內容</string>
+    <string name="config_form_raw_tip">提示：如需直接新增或刪除鍵值，請切換至「原始 JSON」。</string>
+    <string name="config_invalid_json_fallback_raw">無法解析為結構化表單，已切換至原始 JSON 模式。</string>
+    <string name="config_invalid_json_syntax">JSON 語法有誤，請修正後再切換或儲存。</string>
+    <string name="config_invalid_number_hint">數字格式無效</string>
+    <string name="config_invalid_number_generic">請輸入有效的數字</string>
+    <string name="config_discard_title">捨棄未儲存的變更？</string>
+    <string name="config_discard_summary">目前 JSON 檔案有尚未儲存的修改，確定不儲存直接離開嗎？</string>
+    <string name="config_switch_discard_summary">切換檔案將捨棄目前未儲存的修改，確定繼續？</string>
+    <string name="msg_config_saved">已儲存 %1$s</string>
 
     <plurals name="smapi_version_files_fallback">
         <item quantity="other">SMAPI-Android (%1$d 檔案)</item>
@@ -120,10 +192,18 @@
     <string name="err_root_required_mods">未取得 Root 權限，無法寫入 Mods 目錄</string>
     <string name="err_root_copy_mods_failed">Root 複製模組目錄失敗 (exit=%1$d)</string>
     <string name="err_invalid_mod_folder">無效的模組目錄名稱</string>
+    <string name="err_invalid_config_path">無效的 JSON 檔案路徑</string>
     <string name="err_mod_folder_not_found">目錄不存在</string>
     <string name="err_mod_conflict_exists">目標名稱已存在衝突目錄: %1$s</string>
     <string name="err_toggle_failed">切換狀態失敗</string>
     <string name="err_delete_mod_failed">刪除失敗</string>
+    <string name="err_operation_failed_detail">操作失敗 (exit=%1$d)</string>
+    <string name="err_config_file_not_found">設定檔不存在</string>
+    <string name="err_config_file_too_large">檔案超過 1 MB 上限，暫不支援應用內直接編輯</string>
+    <string name="err_save_config_failed">儲存設定檔失敗 (exit=%1$d)</string>
+    <string name="err_log_file_not_found">日誌檔案尚未產生</string>
+    <string name="err_read_log_failed">讀取日誌檔案失敗</string>
+    <string name="err_log_empty_upload">日誌內容為空，無法上傳</string>
     <string name="err_read_archive_failed">無法讀取所選壓縮包</string>
     <string name="err_file_empty_invalid">所選檔案為空或無效</string>
     <string name="err_not_zip_archive">僅支援 .zip 格式模組壓縮包（偵測到非 zip 檔案，如 rar/7z 請先轉為 zip）</string>

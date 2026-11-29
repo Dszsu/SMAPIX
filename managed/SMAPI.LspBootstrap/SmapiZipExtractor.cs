@@ -21,6 +21,7 @@ internal static class SmapiZipExtractor
         Directory.CreateDirectory(assembliesDir);
         var smapiDllPath = Path.Combine(assembliesDir, "StardewModdingAPI.dll");
         var stampFile = Path.Combine(assembliesDir, ".smapi_stamp");
+        var metaFile = ResolveSmapiMetaPath(assembliesDir);
         var effectiveVersion = NormalizeVersionString(gameVersionName);
         var actualStamp = (string.IsNullOrEmpty(smapiZipStamp)
             ? BuildFileStamp(smapiZipPath)
@@ -33,6 +34,10 @@ internal static class SmapiZipExtractor
             {
                 BootstrapLog.Info("SMAPI assemblies up-to-date in Stardew Assemblies");
                 PatchSmapiCompatibilityIfNeeded(smapiDllPath, assembliesDir, effectiveVersion);
+                if (!File.Exists(metaFile))
+                {
+                    WriteSmapiMetaBestEffort(smapiDllPath, assembliesDir, metaFile);
+                }
                 return true;
             }
         }
@@ -77,8 +82,55 @@ internal static class SmapiZipExtractor
 
         BootstrapLog.Info($"Extracted {extracted} SMAPI files into {assembliesDir}");
         PatchSmapiCompatibilityIfNeeded(smapiDllPath, assembliesDir, effectiveVersion);
+        WriteSmapiMetaBestEffort(smapiDllPath, assembliesDir, metaFile);
         File.WriteAllText(stampFile, actualStamp);
         return File.Exists(smapiDllPath);
+    }
+
+    private static string ResolveSmapiMetaPath(string assembliesDir)
+    {
+        var filesDir = Path.GetDirectoryName(assembliesDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        return string.IsNullOrEmpty(filesDir)
+            ? Path.Combine(assembliesDir, ".smapi_meta")
+            : Path.Combine(filesDir, "smapix", ".smapi_meta");
+    }
+
+    private static void WriteSmapiMetaBestEffort(string smapiDllPath, string assembliesDir, string metaFile)
+    {
+        try
+        {
+            if (!File.Exists(smapiDllPath)) return;
+            var resolver = new DefaultAssemblyResolver();
+            resolver.AddSearchDirectory(assembliesDir);
+            using var smapiAsm = AssemblyDefinition.ReadAssembly(
+                smapiDllPath,
+                new ReaderParameters { AssemblyResolver = resolver, ReadSymbols = false });
+            var module = smapiAsm.MainModule;
+
+            var earlyConstants = module.GetType("StardewModdingAPI.EarlyConstants");
+            var versionVal = earlyConstants?.Fields
+                .FirstOrDefault(f => f.Name == "RawApiVersionForAndroid")
+                ?.Constant as string
+                ?? earlyConstants?.Fields
+                    .FirstOrDefault(f => f.Name == "RawApiVersion")
+                    ?.Constant as string
+                ?? string.Empty;
+
+            var androidBuild = module.GetType("StardewModdingAPI.Mobile.SMAPIAndroidBuild");
+            var buildCodeVal = androidBuild?.Fields
+                .FirstOrDefault(f => f.Name == "BuildCode")
+                ?.Constant?.ToString()
+                ?? string.Empty;
+
+            var dir = Path.GetDirectoryName(metaFile);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(metaFile, $"version={versionVal}\nbuildCode={buildCodeVal}\n");
+            BootstrapLog.Info($"Wrote SMAPI meta: version='{versionVal}', buildCode='{buildCodeVal}'");
+        }
+        catch (Exception ex)
+        {
+            BootstrapLog.Warn($"WriteSmapiMetaBestEffort skipped: {ex.Message}");
+        }
     }
 
     private static string NormalizeVersionString(string? raw)
