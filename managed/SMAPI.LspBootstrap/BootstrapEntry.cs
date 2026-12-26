@@ -9,6 +9,7 @@ public sealed class BootstrapConfig
     public string BclDir { get; set; } = string.Empty;
     public string BootstrapDir { get; set; } = string.Empty;
     public string AssembliesDir { get; set; } = string.Empty;
+    public string ExternalFilesDir { get; set; } = string.Empty;
     public string SmapiZipPath { get; set; } = string.Empty;
     public string NativeLibDir { get; set; } = string.Empty;
     public string BaseApkPath { get; set; } = string.Empty;
@@ -16,6 +17,8 @@ public sealed class BootstrapConfig
     public string SmapiZipStamp { get; set; } = string.Empty;
     public string GameStamp { get; set; } = string.Empty;
     public string GameVersionName { get; set; } = "1.6.15.3";
+    public string SmapixVersionName { get; set; } = "0.1.0";
+    public int SmapixVersionCode { get; set; } = 1;
     public bool EnableSmapi { get; set; } = true;
 
     public static BootstrapConfig ParseKeyValues(string raw)
@@ -34,6 +37,7 @@ public sealed class BootstrapConfig
                 case "bclDir": cfg.BclDir = val; break;
                 case "bootstrapDir": cfg.BootstrapDir = val; break;
                 case "assembliesDir": cfg.AssembliesDir = val; break;
+                case "externalFilesDir": cfg.ExternalFilesDir = val; break;
                 case "smapiZipPath": cfg.SmapiZipPath = val; break;
                 case "nativeLibDir": cfg.NativeLibDir = val; break;
                 case "baseApkPath": cfg.BaseApkPath = val; break;
@@ -41,6 +45,10 @@ public sealed class BootstrapConfig
                 case "smapiZipStamp": cfg.SmapiZipStamp = val; break;
                 case "gameStamp": cfg.GameStamp = val; break;
                 case "gameVersionName": cfg.GameVersionName = val; break;
+                case "smapixVersionName": cfg.SmapixVersionName = val; break;
+                case "smapixVersionCode":
+                    if (int.TryParse(val, out var code)) cfg.SmapixVersionCode = code;
+                    break;
                 case "enableSmapi": cfg.EnableSmapi = string.Equals(val, "true", StringComparison.OrdinalIgnoreCase); break;
             }
         }
@@ -180,7 +188,14 @@ internal static class BootstrapRunner
 
             GameAssemblyExtractor.EnsureGameAssembliesExtracted(config);
 
-            if (!SmapiZipExtractor.EnsureSmapiExtracted(config.SmapiZipPath, config.AssembliesDir, config.SmapiZipStamp, config.GameVersionName))
+            if (!SmapiZipExtractor.EnsureSmapiExtracted(
+                config.SmapiZipPath,
+                config.AssembliesDir,
+                config.SmapiZipStamp,
+                config.GameVersionName,
+                config.ExternalFilesDir,
+                config.SmapixVersionName,
+                config.SmapixVersionCode))
             {
                 BootstrapLog.Warn("SMAPI zip unavailable or invalid; falling back to vanilla Pure JIT launch.");
                 return;

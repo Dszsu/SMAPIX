@@ -7,7 +7,9 @@ import android.provider.OpenableColumns
 import androidx.core.content.edit
 import io.github.dszsu.smapix.xposed.SmapiXposedModule
 import io.github.libxposed.service.XposedService
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.Charset
@@ -15,6 +17,7 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 data class ImportedSmapiInfo(
     val versionLabel: String,
@@ -33,7 +36,41 @@ data class InstalledModInfo(
     val enabled: Boolean,
     val hasManifest: Boolean,
     val modifiedEpochSec: Long = 0L,
-    val hasConfigJson: Boolean = false
+    val hasConfigJson: Boolean = false,
+    val sizeKb: Long = 0L,
+    val disabledViaSettings: Boolean = false
+)
+
+data class SmapiSettingsSnapshot(
+    val exists: Boolean = false,
+    val valid: Boolean = false,
+    val noMods: Boolean = false,
+    val adb: Boolean = false,
+    val skipIntro: Boolean = false,
+    val rewriteCacheEnabled: Boolean = true,
+    val disabledModsSupported: Boolean = false,
+    val disabledModKeys: Set<String> = emptySet()
+)
+
+data class SavedGameInfo(
+    val folderName: String,
+    val farmName: String,
+    val farmType: Int = -1,
+    val day: Int = 0,
+    val season: Int = -1,
+    val year: Int = 0,
+    val hasGameDate: Boolean = false,
+    val money: Long = 0L,
+    val hasMoney: Boolean = false,
+    val playTimeMs: Long = 0L,
+    val hasPlayTime: Boolean = false,
+    val lastModifiedSec: Long = 0L,
+    val sizeKb: Long = 0L
+)
+
+data class SaveImportResult(
+    val importedFolders: List<String>,
+    val fileCount: Int
 )
 
 data class ModJsonFileEntry(
@@ -54,7 +91,12 @@ data class RootStardewState(
     val latestLog: String?,
     val bootstrapLog: String?,
     val smapiMetaVersion: String? = null,
-    val smapiMetaBuildCode: String? = null
+    val smapiMetaBuildCode: String? = null,
+    val smapiMetaCommit: String? = null,
+    val smapiMetaBuildType: String? = null,
+    val smapiMetaBuildTimestamp: String? = null,
+    val settings: SmapiSettingsSnapshot = SmapiSettingsSnapshot(),
+    val saves: List<SavedGameInfo> = emptyList()
 )
 
 private data class ZipEntryData(
@@ -78,6 +120,12 @@ object SmapiPackageHelper {
     private const val REAL_MODS_DIR =
         "/data/media/0/Android/data/${SmapiXposedModule.TARGET_PACKAGE}/files/Mods"
     private const val TARGET_SMAPI_LOG = "$TARGET_FILES_EXTERNAL/ErrorLogs/SMAPI-latest.txt"
+    private const val TARGET_SMAPI_SETTINGS = "$TARGET_FILES_EXTERNAL/.smapi/settings.json"
+    private const val REAL_SMAPI_SETTINGS =
+        "/data/media/0/Android/data/${SmapiXposedModule.TARGET_PACKAGE}/files/.smapi/settings.json"
+    private const val TARGET_SAVES_DIR = "$TARGET_FILES_EXTERNAL/Saves"
+    private const val REAL_SAVES_DIR =
+        "/data/media/0/Android/data/${SmapiXposedModule.TARGET_PACKAGE}/files/Saves"
     @SuppressLint("SdCardPath")
     private const val TARGET_SMAPIX_DIR =
         "/data/user/0/${SmapiXposedModule.TARGET_PACKAGE}/files/smapix"
@@ -89,6 +137,8 @@ object SmapiPackageHelper {
     private const val MARKER_SMAPI_LOG = "___SMAPIX_SMAPI_LOG___"
     private const val MARKER_BOOT_LOG = "___SMAPIX_BOOT_LOG___"
     private const val MARKER_SMAPI_META = "___SMAPIX_SMAPI_META___"
+    private const val MARKER_SMAPI_SETTINGS = "___SMAPIX_SMAPI_SETTINGS___"
+    private const val MARKER_SAVES = "___SMAPIX_SAVES___"
     internal const val MAX_EDITABLE_JSON_BYTES = 8_388_608L
 
     private val suFlagLock = Any()
@@ -106,8 +156,10 @@ object SmapiPackageHelper {
             copyUriToFile(context, uri, cacheTmp)
 
             var hasSmapiDll = false
+            var hasSmapiInternal = false
             var fileCount = 0
             var detectedVersion = ""
+            var versionJsonText: String? = null
             ZipInputStream(cacheTmp.inputStream().buffered()).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
@@ -123,13 +175,34 @@ object SmapiPackageHelper {
                                 detectedVersion = folderPart.substringAfterLast('/')
                             }
                         }
+                        if (name.contains("smapi-internal/", ignoreCase = true)) {
+                            hasSmapiInternal = true
+                        }
+                        if (name.equals("SMAPI.version.json", ignoreCase = true) ||
+                            name.endsWith("/SMAPI.version.json", ignoreCase = true)
+                        ) {
+                            versionJsonText = runCatching { zis.readBytes().toString(Charsets.UTF_8) }.getOrNull()
+                        }
                     }
                     zis.closeEntry()
                     entry = zis.nextEntry
                 }
             }
 
-            require(hasSmapiDll) { context.getString(R.string.err_zip_missing_smapi_dll) }
+            require(hasSmapiDll && hasSmapiInternal) {
+                context.getString(R.string.err_zip_missing_smapi_dll)
+            }
+
+            if (!versionJsonText.isNullOrBlank()) {
+                runCatching {
+                    val obj = JSONObject(versionJsonText)
+                    val ver = obj.optString("Version").trim()
+                    val commit = obj.optString("Commit").trim()
+                    if (ver.isNotEmpty()) {
+                        detectedVersion = if (commit.isNotEmpty()) "SMAPI-$ver-$commit" else "SMAPI-$ver"
+                    }
+                }
+            }
 
             if (detectedVersion.isEmpty()) {
                 val archiveName = queryDisplayName(context, uri)?.substringBeforeLast('.')?.trim().orEmpty()
@@ -177,94 +250,117 @@ object SmapiPackageHelper {
      * Installs one or more SMAPI mods from a user-selected `.zip` archive into Android/data/.../Mods via Root.
      * Supports flat root manifests, standard single-folder archives, wrapped archives, and multi-mod packs.
      */
-    fun installModZip(context: Context, uri: Uri): Result<ModInstallResult> = runCatching {
+    fun installModZip(
+        context: Context,
+        uri: Uri,
+        existingMods: List<InstalledModInfo> = emptyList()
+    ): Result<ModInstallResult> = installModArchives(context, listOf(uri), existingMods)
+
+    fun installModArchives(
+        context: Context,
+        uris: List<Uri>,
+        existingMods: List<InstalledModInfo> = emptyList()
+    ): Result<ModInstallResult> = runCatching {
+        require(uris.isNotEmpty()) { context.getString(R.string.err_zip_missing_manifest) }
+        val stageRoot = File(context.cacheDir, "mod_stage_${System.currentTimeMillis()}").apply { mkdirs() }
         val tmpZip = File(context.cacheDir, "mod_install_src.tmp.zip")
-        val stageRoot = File(context.cacheDir, "mod_stage_${System.currentTimeMillis()}")
         try {
-            copyUriToFile(context, uri, tmpZip)
-            requireZipSignature(context, tmpZip)
-
-            val fallbackName = queryDisplayName(context, uri)
-                ?.substringBeforeLast('.')
-                ?.let(::sanitizeFolderName)
-                .orEmpty()
-                .ifEmpty { "ImportedMod" }
-
-            stageRoot.mkdirs()
-
-            val (installedNames, targetFolders, fileCount) = openZipWithFallbackCharset(tmpZip) { zip ->
-                val validEntries = collectValidZipEntries(zip)
-                val manifestEntries = validEntries.filter {
-                    it.normPath.substringAfterLast('/').equals("manifest.json", ignoreCase = true)
+            val existingByUniqueId = mutableMapOf<String, String>()
+            existingMods.forEach { mod ->
+                if (mod.uniqueId.isNotBlank()) {
+                    existingByUniqueId[mod.uniqueId.trim().lowercase()] = mod.folderName
                 }
-                require(manifestEntries.isNotEmpty()) {
-                    context.getString(R.string.err_zip_missing_manifest)
-                }
+            }
 
-                // Keep only top-most mod roots so internal assets/manifest.json files aren't split into separate mods.
-                val sortedRoots = manifestEntries
-                    .map { it.normPath.substringBeforeLast('/', "") }
-                    .distinct()
-                    .sortedBy { if (it.isEmpty()) 0 else it.count { ch -> ch == '/' } + 1 }
+            val usedFolders = mutableSetOf<String>()
+            val names = mutableListOf<String>()
+            val folders = mutableListOf<String>()
+            var totalExtractedFiles = 0
 
-                val modRoots = mutableListOf<String>()
-                for (candidate in sortedRoots) {
-                    val covered = modRoots.any { root ->
-                        root.isEmpty() || candidate.startsWith("$root/")
+            for (uri in uris) {
+                copyUriToFile(context, uri, tmpZip)
+                requireZipSignature(context, tmpZip)
+
+                val fallbackName = queryDisplayName(context, uri)
+                    ?.substringBeforeLast('.')
+                    ?.let(::sanitizeFolderName)
+                    .orEmpty()
+                    .ifEmpty { "ImportedMod" }
+
+                openZipWithFallbackCharset(tmpZip) { zip ->
+                    val validEntries = collectValidZipEntries(zip)
+                    val manifestEntries = validEntries.filter {
+                        it.normPath.substringAfterLast('/').equals("manifest.json", ignoreCase = true)
                     }
-                    if (!covered) modRoots.add(candidate)
-                }
-
-                val usedFolders = mutableSetOf<String>()
-                val names = mutableListOf<String>()
-                val folders = mutableListOf<String>()
-                var extractedFiles = 0
-
-                for (modRoot in modRoots) {
-                    val manifestEntry = manifestEntries.first {
-                        it.normPath.substringBeforeLast('/', "") == modRoot
-                    }
-                    val manifestRaw = zip.getInputStream(manifestEntry.entry).bufferedReader().use { it.readText() }
-                    val manifest = parseManifestLenient(manifestRaw)
-
-                    val baseFolder = if (modRoot.isEmpty()) {
-                        sanitizeFolderName(manifest.name).ifEmpty { fallbackName }
-                    } else {
-                        sanitizeFolderName(modRoot.substringAfterLast('/'))
-                            .ifEmpty { sanitizeFolderName(manifest.name) }
-                            .ifEmpty { fallbackName }
+                    require(manifestEntries.isNotEmpty()) {
+                        context.getString(R.string.err_zip_missing_manifest)
                     }
 
-                    var targetFolder = baseFolder
-                    var suffix = 2
-                    while (!usedFolders.add(targetFolder.lowercase())) {
-                        targetFolder = "${baseFolder}_$suffix"
-                        suffix++
-                    }
+                    // Keep only top-most mod roots so internal assets/manifest.json files aren't split into separate mods.
+                    val sortedRoots = manifestEntries
+                        .map { it.normPath.substringBeforeLast('/', "") }
+                        .distinct()
+                        .sortedBy { if (it.isEmpty()) 0 else it.count { ch -> ch == '/' } + 1 }
 
-                    val targetStageDir = File(stageRoot, targetFolder).apply { mkdirs() }
-                    val stageCanonical = targetStageDir.canonicalPath
-
-                    val rootPrefix = if (modRoot.isEmpty()) "" else "$modRoot/"
-                    for ((normPath, entry) in validEntries) {
-                        if (rootPrefix.isNotEmpty() && !normPath.startsWith(rootPrefix)) continue
-                        val rel = if (rootPrefix.isEmpty()) normPath else normPath.removePrefix(rootPrefix)
-                        if (rel.isEmpty()) continue
-
-                        val outFile = File(targetStageDir, rel)
-                        if (!outFile.canonicalPath.startsWith(stageCanonical + File.separator)) continue
-                        outFile.parentFile?.mkdirs()
-                        zip.getInputStream(entry).use { inp ->
-                            FileOutputStream(outFile).use { out -> inp.copyTo(out) }
+                    val modRoots = mutableListOf<String>()
+                    for (candidate in sortedRoots) {
+                        val covered = modRoots.any { root ->
+                            root.isEmpty() || candidate.startsWith("$root/")
                         }
-                        extractedFiles++
+                        if (!covered) modRoots.add(candidate)
                     }
 
-                    names.add(manifest.name.ifEmpty { targetFolder })
-                    folders.add(targetFolder)
-                }
+                    for (modRoot in modRoots) {
+                        val manifestEntry = manifestEntries.first {
+                            it.normPath.substringBeforeLast('/', "") == modRoot
+                        }
+                        val manifestRaw = zip.getInputStream(manifestEntry.entry).bufferedReader().use { it.readText() }
+                        val manifest = parseManifestLenient(manifestRaw)
 
-                Triple(names.toList(), folders.toList(), extractedFiles)
+                        // Upstream Launcher 2.4 behavior: match existing installed folder by UniqueID first
+                        val matchedExisting = manifest.uniqueId.trim().lowercase()
+                            .takeIf { it.isNotEmpty() }
+                            ?.let { existingByUniqueId[it] }
+                            ?.removePrefix(".")
+
+                        val baseFolder = matchedExisting?.takeIf { it.isNotEmpty() }
+                            ?: if (modRoot.isEmpty()) {
+                                sanitizeFolderName(manifest.name).ifEmpty { fallbackName }
+                            } else {
+                                sanitizeFolderName(modRoot.substringAfterLast('/'))
+                                    .ifEmpty { sanitizeFolderName(manifest.name) }
+                                    .ifEmpty { fallbackName }
+                            }
+
+                        var targetFolder = baseFolder
+                        var suffix = 2
+                        while (!usedFolders.add(targetFolder.lowercase())) {
+                            targetFolder = "${baseFolder}_$suffix"
+                            suffix++
+                        }
+
+                        val targetStageDir = File(stageRoot, targetFolder).apply { mkdirs() }
+                        val stageCanonical = targetStageDir.canonicalPath
+
+                        val rootPrefix = if (modRoot.isEmpty()) "" else "$modRoot/"
+                        for ((normPath, entry) in validEntries) {
+                            if (rootPrefix.isNotEmpty() && !normPath.startsWith(rootPrefix)) continue
+                            val rel = if (rootPrefix.isEmpty()) normPath else normPath.removePrefix(rootPrefix)
+                            if (rel.isEmpty()) continue
+
+                            val outFile = File(targetStageDir, rel)
+                            if (!outFile.canonicalPath.startsWith(stageCanonical + File.separator)) continue
+                            outFile.parentFile?.mkdirs()
+                            zip.getInputStream(entry).use { inp ->
+                                FileOutputStream(outFile).use { out -> inp.copyTo(out) }
+                            }
+                            totalExtractedFiles++
+                        }
+
+                        names.add(manifest.name.ifEmpty { targetFolder })
+                        folders.add(targetFolder)
+                    }
+                }
             }
 
             require(requestRootPermission()) { context.getString(R.string.err_root_required_mods) }
@@ -300,15 +396,15 @@ object SmapiPackageHelper {
                 append("done")
             }
 
-            val result = runSuCommandDetailed(installScript, timeoutMs = 20_000, context = context)
+            val result = runSuCommandDetailed(installScript, timeoutMs = 30_000, context = context)
             check(result.exitCode == 0) {
                 result.stderr.ifBlank { context.getString(R.string.err_root_copy_mods_failed, result.exitCode) }
             }
 
             ModInstallResult(
-                installedNames = installedNames,
-                targetFolders = targetFolders,
-                fileCount = fileCount
+                installedNames = names.toList(),
+                targetFolders = folders.toList(),
+                fileCount = totalExtractedFiles
             )
         } finally {
             tmpZip.delete()
@@ -317,7 +413,56 @@ object SmapiPackageHelper {
     }
 
     /**
-     * Toggles a mod using SMAPI's native dot-prefix ignore convention (`Foo` <-> `.Foo`).
+     * Toggles a mod using SMAPI 4.5+ `.smapi/settings.json` `DisabledMods` when present,
+     * falling back to legacy dot-prefix folder renaming (`Foo` <-> `.Foo`).
+     */
+    fun setModEnabled(context: Context, mod: InstalledModInfo, enable: Boolean): Result<String> = runCatching {
+        validateSingleFolderName(context, mod.folderName)
+        val settingsRaw = readRawSmapiSettings()
+        val settingsObj = settingsRaw?.let { parseSettingsJsonLenient(it) }
+        val disabledArray = settingsObj?.optJSONArray("DisabledMods")
+
+        if (settingsObj != null && disabledArray != null) {
+            val cleanFolder = mod.folderName.removePrefix(".")
+            val keyToStore = mod.uniqueId.trim().ifEmpty { cleanFolder }
+            val matchKeys = buildSet {
+                if (mod.uniqueId.isNotBlank()) add(normalizeDisabledKey(mod.uniqueId))
+                add(normalizeDisabledKey(mod.folderName))
+                add(normalizeDisabledKey(cleanFolder))
+            }
+
+            val newArray = JSONArray()
+            var alreadyDisabled = false
+            for (i in 0 until disabledArray.length()) {
+                val entry = disabledArray.optString(i, "")
+                val norm = normalizeDisabledKey(entry)
+                if (norm.isEmpty()) continue
+                if (matchKeys.any { it.equals(norm, ignoreCase = true) }) {
+                    if (!enable) {
+                        newArray.put(entry)
+                        alreadyDisabled = true
+                    }
+                } else {
+                    newArray.put(entry)
+                }
+            }
+            if (!enable && !alreadyDisabled) {
+                newArray.put(keyToStore)
+            }
+            settingsObj.put("DisabledMods", newArray)
+            writeRawSmapiSettings(context, settingsObj.toString(2)).getOrThrow()
+
+            if (enable && mod.folderName.startsWith(".")) {
+                return@runCatching setModEnabled(context, mod.folderName, true).getOrThrow()
+            }
+            return@runCatching mod.folderName
+        }
+
+        setModEnabled(context, mod.folderName, enable).getOrThrow()
+    }
+
+    /**
+     * Toggles a mod using SMAPI's legacy dot-prefix ignore convention (`Foo` <-> `.Foo`).
      */
     fun setModEnabled(context: Context, folderName: String, enable: Boolean): Result<String> = runCatching {
         validateSingleFolderName(context, folderName)
@@ -366,6 +511,8 @@ object SmapiPackageHelper {
     fun readRootStardewState(maxChars: Int = 40_000): RootStardewState {
         val modsQ = shellQuote(TARGET_MODS_DIR)
         val smapiLogQ = shellQuote(TARGET_SMAPI_LOG)
+        val settingsQ = shellQuote(TARGET_SMAPI_SETTINGS)
+        val savesQ = shellQuote(TARGET_SAVES_DIR)
         val smapixDirsShell = listOf(TARGET_SMAPIX_DIR, LEGACY_SMAPIX_DIR)
             .joinToString(" ") { shellQuote(it) }
 
@@ -404,6 +551,8 @@ object SmapiPackageHelper {
             append($$"if [ -f \"$d/config.json\" ] || [ -f \"$d/Config.json\" ]; then echo 'cfg=1'; else echo 'cfg=0'; fi; ")
             append($$"mt=$(stat -c '%Y' \"$m\" 2>/dev/null || stat -c '%Y' \"$d\" 2>/dev/null || echo 0); ")
             append($$"echo \"mtime=$mt\"; ")
+            append($$"sz=$(du -sk \"$d\" 2>/dev/null | cut -f1 || echo 0); ")
+            append($$"echo \"sizekb=$sz\"; ")
             append("echo '__MOD_END__'; ")
             append("done; ")
             append("fi; ")
@@ -415,10 +564,30 @@ object SmapiPackageHelper {
             append("echo ''; ")
             append("echo '$MARKER_SMAPI_META'; ")
             append("read_smapix_file '.smapi_meta' 0 || true; ")
+            append("echo ''; ")
+            append("echo '$MARKER_SMAPI_SETTINGS'; ")
+            append("if [ -f $settingsQ ]; then cat $settingsQ 2>/dev/null; fi; ")
+            append("echo ''; ")
+            append("echo '$MARKER_SAVES'; ")
+            append("if [ -d $savesQ ]; then ")
+            append("for sd in $savesQ/*; do ")
+            append($$"[ -d \"$sd\" ] || continue; ")
+            append($$"sgi=\"$sd/SaveGameInfo\"; ")
+            append($$"[ -f \"$sgi\" ] || continue; ")
+            append("echo '__SAVE_ITEM__'; ")
+            append($$"printf '%s\\n' \"${sd##*/}\"; ")
+            append($$"smt=$(stat -c '%Y' \"$sd\" 2>/dev/null || echo 0); ")
+            append($$"ssz=$(du -sk \"$sd\" 2>/dev/null | cut -f1 || echo 0); ")
+            append($$"echo \"mtime=$smt\"; ")
+            append($$"echo \"sizekb=$ssz\"; ")
+            append($$"grep -oE '<(farmName|dayOfMonthForSaveGame|seasonForSaveGame|yearForSaveGame|money|millisecondsPlayed|whichFarm)>[^<]*</[^>]+>' \"$sgi\" 2>/dev/null | head -n 16 || true; ")
+            append("echo '__SAVE_END__'; ")
+            append("done; ")
+            append("fi; ")
             append("fi")
         }
 
-        val out = runSuCommand(script, timeoutMs = 5000)
+        val out = runSuCommand(script, timeoutMs = 8000)
             ?: return RootStardewState(hasRoot = false, mods = emptyList(), latestLog = null, bootstrapLog = null)
         if (!out.contains(MARKER_ROOT_OK)) {
             return RootStardewState(hasRoot = false, mods = emptyList(), latestLog = null, bootstrapLog = null)
@@ -430,10 +599,17 @@ object SmapiPackageHelper {
         val rawSmapiLog = afterSmapiMarker.substringBefore(MARKER_BOOT_LOG)
         val afterBootMarker = afterSmapiMarker.substringAfter("$MARKER_BOOT_LOG\n", "")
         val rawBootLog = afterBootMarker.substringBefore(MARKER_SMAPI_META)
-        val rawMeta = afterBootMarker.substringAfter("$MARKER_SMAPI_META\n", "")
+        val afterMetaMarker = afterBootMarker.substringAfter("$MARKER_SMAPI_META\n", "")
+        val rawMeta = afterMetaMarker.substringBefore(MARKER_SMAPI_SETTINGS)
+        val afterSettingsMarker = afterMetaMarker.substringAfter("$MARKER_SMAPI_SETTINGS\n", "")
+        val rawSettings = afterSettingsMarker.substringBefore(MARKER_SAVES)
+        val rawSaves = afterSettingsMarker.substringAfter("$MARKER_SAVES\n", "")
 
         var metaVersion: String? = null
         var metaBuildCode: String? = null
+        var metaCommit: String? = null
+        var metaBuildType: String? = null
+        var metaBuildTimestamp: String? = null
         rawMeta.lines().forEach { line ->
             val idx = line.indexOf('=')
             if (idx > 0) {
@@ -442,11 +618,16 @@ object SmapiPackageHelper {
                 when (k) {
                     "version" -> if (v.isNotEmpty()) metaVersion = v
                     "buildCode" -> if (v.isNotEmpty() && v != "0") metaBuildCode = v
+                    "commit" -> if (v.isNotEmpty()) metaCommit = v
+                    "buildType" -> if (v.isNotEmpty()) metaBuildType = v
+                    "buildTimestamp" -> if (v.isNotEmpty() && v != "0") metaBuildTimestamp = v
                 }
             }
         }
 
-        val mods = parseModBlocks(modsBlock)
+        val settingsSnapshot = parseSmapiSettingsSnapshot(rawSettings)
+        val mods = parseModBlocks(modsBlock, settingsSnapshot)
+        val saves = parseSaveBlocks(rawSaves)
 
         return RootStardewState(
             hasRoot = true,
@@ -454,8 +635,305 @@ object SmapiPackageHelper {
             latestLog = formatTailLog(rawSmapiLog, maxChars),
             bootstrapLog = formatTailLog(rawBootLog, maxChars),
             smapiMetaVersion = metaVersion,
-            smapiMetaBuildCode = metaBuildCode
+            smapiMetaBuildCode = metaBuildCode,
+            smapiMetaCommit = metaCommit,
+            smapiMetaBuildType = metaBuildType,
+            smapiMetaBuildTimestamp = metaBuildTimestamp,
+            settings = settingsSnapshot,
+            saves = saves
         )
+    }
+
+    fun writeSmapiSettings(
+        context: Context,
+        noMods: Boolean,
+        skipIntro: Boolean,
+        adb: Boolean,
+        rewriteCacheEnabled: Boolean
+    ): Result<Unit> = runCatching {
+        val currentRaw = readRawSmapiSettings()
+        val obj = currentRaw?.let { parseSettingsJsonLenient(it) } ?: JSONObject()
+        obj.put("NoMods", noMods)
+        obj.put("SkipIntro", skipIntro)
+        obj.put("Adb", adb)
+        val cacheObj = obj.optJSONObject("RewriteCache") ?: JSONObject()
+        cacheObj.put("Enabled", rewriteCacheEnabled)
+        obj.put("RewriteCache", cacheObj)
+        writeRawSmapiSettings(context, obj.toString(2)).getOrThrow()
+    }
+
+    private fun readRawSmapiSettings(): String? {
+        val settingsQ = shellQuote(TARGET_SMAPI_SETTINGS)
+        val out = runSuCommand("if [ -f $settingsQ ]; then cat $settingsQ 2>/dev/null; fi", timeoutMs = 4000)
+        return out?.takeIf { it.isNotBlank() }
+    }
+
+    private fun writeRawSmapiSettings(context: Context, jsonText: String): Result<Unit> = runCatching {
+        require(requestRootPermission()) { context.getString(R.string.err_root_required_mods) }
+        val tmpFile = File(context.cacheDir, "smapi_settings_write.tmp.json")
+        try {
+            tmpFile.writeText(jsonText, Charsets.UTF_8)
+            val tmpQ = shellQuote(tmpFile.absolutePath)
+            val dstQ = shellQuote(TARGET_SMAPI_SETTINGS)
+            val realDstQ = shellQuote(REAL_SMAPI_SETTINGS)
+            val dstDirQ = shellQuote(TARGET_SMAPI_SETTINGS.substringBeforeLast('/'))
+            val filesQ = shellQuote(TARGET_FILES_EXTERNAL)
+            val script = buildString {
+                append("set -e; ")
+                append("mkdir -p $dstDirQ; ")
+                append($$"ug=$(stat -c '%u:%g' $$filesQ 2>/dev/null || true); ")
+                append("cp $tmpQ $dstQ.tmp; ")
+                append("mv -f $dstQ.tmp $dstQ; ")
+                append("chmod 0660 $dstQ 2>/dev/null || true; ")
+                append($$"if [ -n \"$ug\" ] && [ -e $$realDstQ ]; then chown \"$ug\" $$realDstQ 2>/dev/null || true; fi")
+            }
+            val res = runSuCommandDetailed(script, timeoutMs = 8000, context = context)
+            check(res.exitCode == 0) {
+                res.stderr.ifBlank { context.getString(R.string.err_toggle_failed) }
+            }
+        } finally {
+            tmpFile.delete()
+        }
+    }
+
+    private fun normalizeDisabledKey(key: String): String =
+        key.trim().replace('\\', '/').trimEnd('/')
+
+    private fun parseSettingsJsonLenient(raw: String): JSONObject? = runCatching {
+        val cleaned = raw.trim().removePrefix("\uFEFF")
+        if (cleaned.isEmpty()) return null
+        JSONObject(cleaned)
+    }.getOrNull()
+
+    private fun parseSmapiSettingsSnapshot(raw: String): SmapiSettingsSnapshot {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return SmapiSettingsSnapshot(exists = false, valid = false)
+        val obj = parseSettingsJsonLenient(trimmed)
+            ?: return SmapiSettingsSnapshot(exists = true, valid = false)
+        val disabledArr = obj.optJSONArray("DisabledMods")
+        val disabledKeys = mutableSetOf<String>()
+        if (disabledArr != null) {
+            for (i in 0 until disabledArr.length()) {
+                val item = disabledArr.opt(i)
+                if (item is String) {
+                    val norm = normalizeDisabledKey(item).lowercase()
+                    if (norm.isNotEmpty()) disabledKeys.add(norm)
+                }
+            }
+        }
+        val cacheObj = obj.optJSONObject("RewriteCache")
+        return SmapiSettingsSnapshot(
+            exists = true,
+            valid = true,
+            noMods = obj.optBoolean("NoMods", false),
+            adb = obj.optBoolean("Adb", false),
+            skipIntro = obj.optBoolean("SkipIntro", false),
+            rewriteCacheEnabled = cacheObj?.optBoolean("Enabled", true) ?: true,
+            disabledModsSupported = disabledArr != null,
+            disabledModKeys = disabledKeys
+        )
+    }
+
+    fun importSaveArchives(context: Context, uris: List<Uri>): Result<SaveImportResult> = runCatching {
+        require(uris.isNotEmpty()) { context.getString(R.string.err_save_zip_invalid) }
+        val stageRoot = File(context.cacheDir, "save_stage_${System.currentTimeMillis()}").apply { mkdirs() }
+        val tmpZip = File(context.cacheDir, "save_import.tmp.zip")
+        try {
+            val importedFolders = mutableListOf<String>()
+            var totalFiles = 0
+            val usedFolders = mutableSetOf<String>()
+
+            for (uri in uris) {
+                copyUriToFile(context, uri, tmpZip)
+                requireZipSignature(context, tmpZip)
+                val fallbackName = queryDisplayName(context, uri)
+                    ?.substringBeforeLast('.')
+                    ?.let(::sanitizeFolderName)
+                    .orEmpty()
+                    .ifEmpty { "ImportedSave" }
+
+                openZipWithFallbackCharset(tmpZip) { zip ->
+                    val validEntries = collectValidZipEntries(zip)
+                    val infoEntries = validEntries.filter {
+                        it.normPath.substringAfterLast('/').equals("SaveGameInfo", ignoreCase = true)
+                    }
+                    require(infoEntries.isNotEmpty()) { context.getString(R.string.err_save_zip_invalid) }
+
+                    val saveRoots = infoEntries
+                        .map { it.normPath.substringBeforeLast('/', "") }
+                        .distinct()
+
+                    for (saveRoot in saveRoots) {
+                        val baseName = if (saveRoot.isEmpty()) fallbackName else sanitizeFolderName(saveRoot.substringAfterLast('/')).ifEmpty { fallbackName }
+                        var folder = baseName
+                        var suffix = 2
+                        while (!usedFolders.add(folder.lowercase())) {
+                            folder = "${baseName}_$suffix"
+                            suffix++
+                        }
+
+                        val destDir = File(stageRoot, folder).apply { mkdirs() }
+                        val destCanonical = destDir.canonicalPath
+                        val prefix = if (saveRoot.isEmpty()) "" else "$saveRoot/"
+                        for ((normPath, entry) in validEntries) {
+                            if (prefix.isNotEmpty() && !normPath.startsWith(prefix)) continue
+                            val rel = if (prefix.isEmpty()) normPath else normPath.removePrefix(prefix)
+                            if (rel.isEmpty()) continue
+                            val outFile = File(destDir, rel)
+                            if (!outFile.canonicalPath.startsWith(destCanonical + File.separator)) continue
+                            outFile.parentFile?.mkdirs()
+                            zip.getInputStream(entry).use { inp ->
+                                FileOutputStream(outFile).use { out -> inp.copyTo(out) }
+                            }
+                            totalFiles++
+                        }
+                        importedFolders.add(folder)
+                    }
+                }
+            }
+
+            require(requestRootPermission()) { context.getString(R.string.err_root_required_mods) }
+            val savesQ = shellQuote(TARGET_SAVES_DIR)
+            val realSavesQ = shellQuote(REAL_SAVES_DIR)
+            val stageQ = shellQuote(stageRoot.absolutePath)
+            val filesQ = shellQuote(TARGET_FILES_EXTERNAL)
+            val script = buildString {
+                append("set -e; ")
+                append("mkdir -p $savesQ; ")
+                append($$"ug=$(stat -c '%u:%g' $$realSavesQ 2>/dev/null || stat -c '%u:%g' $$filesQ 2>/dev/null || true); ")
+                append("for src in $stageQ/*; do ")
+                append($$"[ -d \"$src\" ] || continue; ")
+                append($$"name=\"${src##*/}\"; ")
+                append($$"dst=$$savesQ/\"$name\"; ")
+                append($$"rm -rf \"$dst\"; ")
+                append($$"cp -r \"$src\" \"$dst\"; ")
+                append($$"chmod -R ug+rwX,o-rwx \"$dst\" 2>/dev/null || chmod -R 0770 \"$dst\" 2>/dev/null || true; ")
+                append($$"real_dst=$$realSavesQ/\"$name\"; ")
+                append($$"if [ -n \"$ug\" ] && [ -e \"$real_dst\" ]; then chown -R \"$ug\" \"$real_dst\" 2>/dev/null || true; fi; ")
+                append("done")
+            }
+            val res = runSuCommandDetailed(script, timeoutMs = 20_000, context = context)
+            check(res.exitCode == 0) {
+                res.stderr.ifBlank { context.getString(R.string.err_save_import_failed) }
+            }
+            SaveImportResult(importedFolders = importedFolders, fileCount = totalFiles)
+        } finally {
+            tmpZip.delete()
+            stageRoot.deleteRecursively()
+        }
+    }
+
+    fun exportSaveZip(context: Context, folderName: String, outUri: Uri): Result<Long> = runCatching {
+        validateSingleFolderName(context, folderName)
+        require(requestRootPermission()) { context.getString(R.string.err_root_required_mods) }
+        val tmpDir = File(context.cacheDir, "save_export_${System.currentTimeMillis()}").apply { mkdirs() }
+        try {
+            val srcQ = shellQuote("$TARGET_SAVES_DIR/$folderName")
+            val dstQ = shellQuote(File(tmpDir, folderName).absolutePath)
+            val script = "set -e; [ -d $srcQ ]; cp -r $srcQ $dstQ; chmod -R a+rX $dstQ"
+            val res = runSuCommandDetailed(script, timeoutMs = 20_000, context = context)
+            check(res.exitCode == 0) {
+                res.stderr.ifBlank { context.getString(R.string.err_save_export_failed) }
+            }
+
+            val exportedRoot = File(tmpDir, folderName)
+            var bytesWritten = 0L
+            val os = context.contentResolver.openOutputStream(outUri)
+                ?: error(context.getString(R.string.err_save_export_failed))
+            ZipOutputStream(BufferedOutputStream(os)).use { zos ->
+                exportedRoot.walkTopDown().filter { it.isFile }.forEach { file ->
+                    val rel = file.relativeTo(tmpDir).path.replace('\\', '/')
+                    zos.putNextEntry(ZipEntry(rel))
+                    file.inputStream().use { inp -> bytesWritten += inp.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+            bytesWritten
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    fun deleteSaveFolder(context: Context, folderName: String): Result<Unit> = runCatching {
+        validateSingleFolderName(context, folderName)
+        val targetQ = shellQuote("$TARGET_SAVES_DIR/$folderName")
+        val res = runSuCommandDetailed("rm -rf $targetQ", timeoutMs = 8000, context = context)
+        check(res.exitCode == 0) {
+            res.stderr.ifBlank { context.getString(R.string.err_delete_mod_failed) }
+        }
+    }
+
+    private fun parseSaveBlocks(savesBlock: String): List<SavedGameInfo> {
+        val result = mutableListOf<SavedGameInfo>()
+        var cursor = 0
+        val tagRegex = Regex("<([A-Za-z0-9_]+)>([^<]*)</\\1>")
+        while (true) {
+            val startIdx = savesBlock.indexOf("__SAVE_ITEM__\n", cursor)
+            if (startIdx < 0) break
+            val bodyStart = startIdx + "__SAVE_ITEM__\n".length
+            val endIdx = savesBlock.indexOf("__SAVE_END__", bodyStart)
+            if (endIdx < 0) break
+            cursor = endIdx + "__SAVE_END__".length
+
+            val chunk = savesBlock.substring(bodyStart, endIdx)
+            val lines = chunk.lineSequence().toList()
+            val folderName = lines.firstOrNull()?.trim().orEmpty()
+            if (folderName.isEmpty()) continue
+
+            var mtime = 0L
+            var sizeKb = 0L
+            var farmName = ""
+            var farmType = -1
+            var day = 0
+            var season = -1
+            var year = 0
+            var money = 0L
+            var hasMoney = false
+            var playTimeMs = 0L
+            var hasPlayTime = false
+
+            for (i in 1 until lines.size) {
+                val line = lines[i].trim()
+                when {
+                    line.startsWith("mtime=") -> mtime = line.removePrefix("mtime=").toLongOrNull() ?: 0L
+                    line.startsWith("sizekb=") -> sizeKb = line.removePrefix("sizekb=").toLongOrNull() ?: 0L
+                    else -> {
+                        tagRegex.findAll(line).forEach { m ->
+                            val tag = m.groupValues[1]
+                            val value = m.groupValues[2].trim()
+                            when (tag) {
+                                "farmName" -> if (farmName.isEmpty()) farmName = value
+                                "whichFarm" -> farmType = value.toIntOrNull() ?: farmType
+                                "dayOfMonthForSaveGame" -> day = value.toIntOrNull() ?: day
+                                "seasonForSaveGame" -> season = value.toIntOrNull() ?: season
+                                "yearForSaveGame" -> year = value.toIntOrNull() ?: year
+                                "money" -> value.toLongOrNull()?.let { money = it; hasMoney = true }
+                                "millisecondsPlayed" -> value.toLongOrNull()?.let { playTimeMs = it; hasPlayTime = true }
+                            }
+                        }
+                    }
+                }
+            }
+
+            result.add(
+                SavedGameInfo(
+                    folderName = folderName,
+                    farmName = farmName.ifEmpty { folderName },
+                    farmType = farmType,
+                    day = day,
+                    season = season,
+                    year = year,
+                    hasGameDate = day > 0 && season in 0..3 && year > 0,
+                    money = money,
+                    hasMoney = hasMoney,
+                    playTimeMs = playTimeMs,
+                    hasPlayTime = hasPlayTime,
+                    lastModifiedSec = mtime,
+                    sizeKb = sizeKb
+                )
+            )
+        }
+        return result.sortedByDescending { it.lastModifiedSec }
     }
 
     fun readFullLogFile(context: Context, isBootstrap: Boolean): Result<String> = runCatching {
@@ -593,7 +1071,10 @@ object SmapiPackageHelper {
         }
     }
 
-    private fun parseModBlocks(modsBlock: String): List<InstalledModInfo> {
+    private fun parseModBlocks(
+        modsBlock: String,
+        settings: SmapiSettingsSnapshot = SmapiSettingsSnapshot()
+    ): List<InstalledModInfo> {
         val result = mutableListOf<InstalledModInfo>()
         var cursor = 0
         while (true) {
@@ -620,17 +1101,25 @@ object SmapiPackageHelper {
             val metaBlock = rest.substringAfter("__MOD_META__\n", "")
             var hasConfigJson = false
             var modifiedEpochSec = 0L
+            var sizeKb = 0L
             metaBlock.lineSequence().forEach { line ->
                 val trimmed = line.trim()
                 when {
                     trimmed == "cfg=1" -> hasConfigJson = true
                     trimmed.startsWith("mtime=") -> modifiedEpochSec = trimmed.removePrefix("mtime=").toLongOrNull() ?: 0L
+                    trimmed.startsWith("sizekb=") -> sizeKb = trimmed.removePrefix("sizekb=").toLongOrNull() ?: 0L
                 }
             }
 
             val fields = if (hasManifest) parseManifestLenient(manifestRaw) else ModManifestFields()
-            val enabled = !folderName.startsWith(".")
             val cleanName = folderName.removePrefix(".")
+            val dotDisabled = folderName.startsWith(".")
+            val settingsDisabled = settings.disabledModsSupported && (
+                (fields.uniqueId.isNotBlank() && settings.disabledModKeys.contains(normalizeDisabledKey(fields.uniqueId).lowercase())) ||
+                    settings.disabledModKeys.contains(normalizeDisabledKey(folderName).lowercase()) ||
+                    settings.disabledModKeys.contains(normalizeDisabledKey(cleanName).lowercase())
+                )
+            val enabled = !dotDisabled && !settingsDisabled
 
             result.add(
                 InstalledModInfo(
@@ -643,7 +1132,9 @@ object SmapiPackageHelper {
                     enabled = enabled,
                     hasManifest = hasManifest,
                     modifiedEpochSec = modifiedEpochSec,
-                    hasConfigJson = hasConfigJson
+                    hasConfigJson = hasConfigJson,
+                    sizeKb = sizeKb,
+                    disabledViaSettings = settingsDisabled
                 )
             )
         }

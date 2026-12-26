@@ -111,7 +111,14 @@ import java.util.Locale
 private enum class MainTab(@param:StringRes val titleRes: Int, @param:StringRes val navLabelRes: Int) {
     Home(R.string.tab_home_title, R.string.tab_home_nav),
     Mods(R.string.tab_mods_title, R.string.tab_mods_nav),
+    Saves(R.string.tab_saves_title, R.string.tab_saves_nav),
     Logs(R.string.tab_logs_title, R.string.tab_logs_nav)
+}
+
+private enum class ModFilterMode {
+    All,
+    Enabled,
+    Disabled
 }
 
 private enum class LogSource(@param:StringRes val labelRes: Int) {
@@ -130,7 +137,8 @@ private enum class LogFilterOption(@param:StringRes val labelRes: Int, val sever
 
 private enum class ModSortMode(@param:StringRes val labelRes: Int) {
     Name(R.string.mods_sort_name),
-    Date(R.string.mods_sort_date)
+    Date(R.string.mods_sort_date),
+    Size(R.string.mods_sort_size)
 }
 
 private sealed interface UpdateUiState {
@@ -149,9 +157,13 @@ class MainActivity : ComponentActivity() {
     private var boundService by mutableStateOf<XposedService?>(null)
     private var homeStatusMessage by mutableStateOf("")
     private var modStatusMessage by mutableStateOf("")
+    private var saveStatusMessage by mutableStateOf("")
     private var modBusy by mutableStateOf(false)
+    private var saveBusy by mutableStateOf(false)
     private var logUploading by mutableStateOf(false)
     private var uploadedLogResult by mutableStateOf<LogUploadResult?>(null)
+    private var latestRootState by mutableStateOf<RootStardewState?>(null)
+    private var pendingExportSaveFolder by mutableStateOf<String?>(null)
 
     private var smapiUpdateState by mutableStateOf<UpdateUiState>(UpdateUiState.Idle)
     private var smapixUpdateState by mutableStateOf<UpdateUiState>(UpdateUiState.Idle)
@@ -166,10 +178,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private val pickModZipLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            handlePickedModZips(uris)
+        }
+    }
+
+    private val pickSaveZipLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            handlePickedSaveZips(uris)
+        }
+    }
+
+    private val exportSaveZipLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
     ) { uri: Uri? ->
-        if (uri != null) {
-            handlePickedModZip(uri)
+        val folder = pendingExportSaveFolder
+        pendingExportSaveFolder = null
+        if (uri != null && !folder.isNullOrEmpty()) {
+            handleExportSaveZip(folder, uri)
         }
     }
 
@@ -202,7 +232,7 @@ class MainActivity : ComponentActivity() {
                         SmapiNetworkHelper.fetchLatestGitHubRelease(
                             context = this@MainActivity,
                             owner = "NRTnarathip",
-                            repo = "SMAPI-Android-1.6",
+                            repo = "SMAPI-Android",
                             cacheKeyPrefix = "smapi"
                         )
                     }
@@ -241,11 +271,14 @@ class MainActivity : ComponentActivity() {
                         refreshTick = refreshCounter,
                         homeStatusMessage = homeStatusMessage,
                         modStatusMessage = modStatusMessage,
+                        saveStatusMessage = saveStatusMessage,
                         modBusy = modBusy,
+                        saveBusy = saveBusy,
                         logUploading = logUploading,
                         uploadedLogResult = uploadedLogResult,
                         smapiUpdateState = smapiUpdateState,
                         smapixUpdateState = smapixUpdateState,
+                        onRootStateUpdated = { latestRootState = it },
                         onImportSmapiZip = {
                             pickSmapiZipLauncher.launch(
                                 arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")
@@ -255,6 +288,53 @@ class MainActivity : ComponentActivity() {
                             pickModZipLauncher.launch(
                                 arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")
                             )
+                        },
+                        onImportSaveZip = {
+                            pickSaveZipLauncher.launch(
+                                arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")
+                            )
+                        },
+                        onExportSave = { save ->
+                            pendingExportSaveFolder = save.folderName
+                            exportSaveZipLauncher.launch("${save.folderName}.zip")
+                        },
+                        onDeleteSave = { save ->
+                            scope.launch {
+                                saveBusy = true
+                                val res = withContext(Dispatchers.IO) {
+                                    SmapiPackageHelper.deleteSaveFolder(this@MainActivity, save.folderName)
+                                }
+                                saveBusy = false
+                                res.onSuccess {
+                                    val msg = getString(R.string.msg_save_deleted, save.farmName)
+                                    saveStatusMessage = msg
+                                    toast(msg)
+                                    refreshCounter++
+                                }.onFailure { err ->
+                                    val msg = err.message ?: getString(R.string.msg_delete_failed)
+                                    saveStatusMessage = msg
+                                    toast(msg)
+                                }
+                            }
+                        },
+                        onSaveSmapiSettings = { noMods, skipIntro, adb, rewriteCacheEnabled ->
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    SmapiPackageHelper.writeSmapiSettings(
+                                        context = this@MainActivity,
+                                        noMods = noMods,
+                                        skipIntro = skipIntro,
+                                        adb = adb,
+                                        rewriteCacheEnabled = rewriteCacheEnabled
+                                    )
+                                }
+                                res.onSuccess {
+                                    toast(getString(R.string.msg_smapi_settings_saved))
+                                    refreshCounter++
+                                }.onFailure { err ->
+                                    toast(getString(R.string.msg_smapi_settings_save_failed, err.message ?: ""))
+                                }
+                            }
                         },
                         onToggleSmapi = { enabled ->
                             val prefs = boundService?.getRemotePreferences(SmapiXposedModule.PREFS_CONFIG)
@@ -269,7 +349,7 @@ class MainActivity : ComponentActivity() {
                             scope.launch {
                                 modBusy = true
                                 val res = withContext(Dispatchers.IO) {
-                                    SmapiPackageHelper.setModEnabled(this@MainActivity, mod.folderName, enable)
+                                    SmapiPackageHelper.setModEnabled(this@MainActivity, mod, enable)
                                 }
                                 modBusy = false
                                 res.onSuccess {
@@ -353,7 +433,7 @@ class MainActivity : ComponentActivity() {
                                     SmapiNetworkHelper.fetchLatestGitHubRelease(
                                         context = this@MainActivity,
                                         owner = "NRTnarathip",
-                                        repo = "SMAPI-Android-1.6",
+                                        repo = "SMAPI-Android",
                                         cacheKeyPrefix = "smapi"
                                     )
                                 }
@@ -437,7 +517,8 @@ class MainActivity : ComponentActivity() {
                                 logUploading = false
                                 res.onSuccess { uploaded ->
                                     uploadedLogResult = uploaded
-                                    copyToClipboard("SMAPI Log URL", uploaded.url, getString(R.string.msg_link_copied))
+                                    val shareText = buildDiscordLogShareText(uploaded.url, latestRootState)
+                                    copyToClipboard("SMAPI Log Share", shareText, getString(R.string.msg_log_share_copied))
                                 }.onFailure { err ->
                                     toast(getString(R.string.msg_upload_failed, err.message ?: ""))
                                 }
@@ -477,11 +558,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun handlePickedModZip(uri: Uri) {
+    private fun handlePickedModZips(uris: List<Uri>) {
         if (modBusy) return
         modBusy = true
+        val existingMods = latestRootState?.mods.orEmpty()
         Thread {
-            val result = SmapiPackageHelper.installModZip(this, uri)
+            val result = SmapiPackageHelper.installModArchives(this, uris, existingMods)
             runOnUiThread {
                 modBusy = false
                 result.onSuccess { installed ->
@@ -504,6 +586,73 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }.start()
+    }
+
+    private fun handlePickedSaveZips(uris: List<Uri>) {
+        if (saveBusy) return
+        saveBusy = true
+        Thread {
+            val result = SmapiPackageHelper.importSaveArchives(this, uris)
+            runOnUiThread {
+                saveBusy = false
+                result.onSuccess { imported ->
+                    val summary = if (imported.importedFolders.size == 1) {
+                        getString(R.string.msg_save_imported_one, imported.importedFolders.first())
+                    } else {
+                        resources.getQuantityString(
+                            R.plurals.msg_save_imported_multi,
+                            imported.importedFolders.size,
+                            imported.importedFolders.size
+                        )
+                    }
+                    saveStatusMessage = summary
+                    toast(summary)
+                    refreshCounter++
+                }.onFailure { err ->
+                    val msg = err.message ?: getString(R.string.err_save_import_failed)
+                    saveStatusMessage = msg
+                    toast(msg)
+                }
+            }
+        }.start()
+    }
+
+    private fun handleExportSaveZip(folderName: String, outUri: Uri) {
+        if (saveBusy) return
+        saveBusy = true
+        Thread {
+            val result = SmapiPackageHelper.exportSaveZip(this, folderName, outUri)
+            runOnUiThread {
+                saveBusy = false
+                result.onSuccess { bytes ->
+                    val msg = getString(R.string.msg_save_exported, folderName, bytes / 1024L)
+                    saveStatusMessage = msg
+                    toast(msg)
+                }.onFailure { err ->
+                    val msg = err.message ?: getString(R.string.err_save_export_failed)
+                    saveStatusMessage = msg
+                    toast(msg)
+                }
+            }
+        }.start()
+    }
+
+    private fun buildDiscordLogShareText(logUrl: String, rootState: RootStardewState?): String {
+        val gameVer = SmapiPackageHelper.readStardewVersion(this) ?: "Unknown"
+        val hostLabel = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+        val smapiVer = rootState?.smapiMetaVersion?.takeIf { it.isNotBlank() } ?: "Unknown"
+        val smapiParts = buildList {
+            add(smapiVer)
+            rootState?.smapiMetaCommit?.takeIf { it.isNotBlank() }?.let { add(it) }
+            if (rootState?.smapiMetaBuildType.equals("Debug", ignoreCase = true)) add("Debug")
+            rootState?.smapiMetaBuildTimestamp?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }.joinToString("-")
+        return buildString {
+            appendLine("## :notepad_spiral: [SMAPI Android Log]($logUrl)")
+            appendLine(":video_game: Game $gameVer")
+            appendLine(":mobile_phone: SMAPIX $hostLabel")
+            appendLine(":gear: SMAPI $smapiParts")
+        }.trimEnd()
     }
 
     private fun launchStardewValley() {
@@ -542,13 +691,20 @@ private fun SmapixAppScreen(
     refreshTick: Int,
     homeStatusMessage: String,
     modStatusMessage: String,
+    saveStatusMessage: String,
     modBusy: Boolean,
+    saveBusy: Boolean,
     logUploading: Boolean,
     uploadedLogResult: LogUploadResult?,
     smapiUpdateState: UpdateUiState,
     smapixUpdateState: UpdateUiState,
+    onRootStateUpdated: (RootStardewState) -> Unit,
     onImportSmapiZip: () -> Unit,
     onInstallModZip: () -> Unit,
+    onImportSaveZip: () -> Unit,
+    onExportSave: (SavedGameInfo) -> Unit,
+    onDeleteSave: (SavedGameInfo) -> Unit,
+    onSaveSmapiSettings: (Boolean, Boolean, Boolean, Boolean) -> Unit,
     onToggleSmapi: (Boolean) -> Unit,
     onToggleMod: (InstalledModInfo, Boolean) -> Unit,
     onDeleteMod: (InstalledModInfo) -> Unit,
@@ -593,15 +749,18 @@ private fun SmapixAppScreen(
 
     val homeScroll = MiuixScrollBehavior()
     val modsScroll = MiuixScrollBehavior()
+    val savesScroll = MiuixScrollBehavior()
     val logsScroll = MiuixScrollBehavior()
 
     val homeListState = rememberLazyListState()
     val modsListState = rememberLazyListState()
+    val savesListState = rememberLazyListState()
     val logsListState = rememberLazyListState()
 
     val activeScrollBehavior = when (currentTab) {
         MainTab.Home -> homeScroll
         MainTab.Mods -> modsScroll
+        MainTab.Saves -> savesScroll
         MainTab.Logs -> logsScroll
     }
 
@@ -624,9 +783,11 @@ private fun SmapixAppScreen(
     }
 
     LaunchedEffect(refreshTick) {
-        rootState = withContext(Dispatchers.IO) {
+        val loaded = withContext(Dispatchers.IO) {
             SmapiPackageHelper.readRootStardewState(40_000)
         }
+        rootState = loaded
+        onRootStateUpdated(loaded)
     }
 
     val moduleState = remember(service, refreshTick) {
@@ -769,6 +930,12 @@ private fun SmapixAppScreen(
                     label = stringResource(MainTab.Mods.navLabelRes)
                 )
                 NavigationBarItem(
+                    selected = currentTab == MainTab.Saves,
+                    onClick = { currentTab = MainTab.Saves },
+                    icon = TabIcons.Saves,
+                    label = stringResource(MainTab.Saves.navLabelRes)
+                )
+                NavigationBarItem(
                     selected = currentTab == MainTab.Logs,
                     onClick = { currentTab = MainTab.Logs },
                     icon = TabIcons.Logs,
@@ -796,6 +963,7 @@ private fun SmapixAppScreen(
                     smapixUpdateState = smapixUpdateState,
                     onImportSmapiZip = onImportSmapiZip,
                     onToggleSmapi = onToggleSmapi,
+                    onSaveSmapiSettings = onSaveSmapiSettings,
                     onRequestScope = onRequestScope,
                     onRequestRoot = onRequestRoot,
                     onLaunchGame = onLaunchGame,
@@ -818,6 +986,20 @@ private fun SmapixAppScreen(
                     onToggleMod = onToggleMod,
                     onDeleteMod = onDeleteMod,
                     onOpenModConfig = onOpenModConfig,
+                    onRequestRoot = onRequestRoot,
+                    onRefresh = onRefresh
+                )
+
+                MainTab.Saves -> SavesTabContent(
+                    listState = savesListState,
+                    scrollBehavior = savesScroll,
+                    contentPadding = contentPadding,
+                    rootState = rootState,
+                    statusMessage = saveStatusMessage,
+                    saveBusy = saveBusy,
+                    onImportSaveZip = onImportSaveZip,
+                    onExportSave = onExportSave,
+                    onDeleteSave = onDeleteSave,
                     onRequestRoot = onRequestRoot,
                     onRefresh = onRefresh
                 )
@@ -855,6 +1037,7 @@ private fun HomeTabContent(
     smapixUpdateState: UpdateUiState,
     onImportSmapiZip: () -> Unit,
     onToggleSmapi: (Boolean) -> Unit,
+    onSaveSmapiSettings: (Boolean, Boolean, Boolean, Boolean) -> Unit,
     onRequestScope: () -> Unit,
     onRequestRoot: () -> Unit,
     onLaunchGame: () -> Unit,
@@ -1053,6 +1236,13 @@ private fun HomeTabContent(
                     val ver = installedSmapiVersion
                         ?: moduleState.smapiLabel.ifEmpty { stringResource(R.string.pref_smapi_zip_imported_default) }
                     append(ver)
+                    val commit = rootState?.smapiMetaCommit
+                    if (!commit.isNullOrEmpty()) {
+                        append('-').append(commit)
+                    }
+                    if (rootState?.smapiMetaBuildType.equals("Debug", ignoreCase = true)) {
+                        append("-Debug")
+                    }
                     val build = rootState?.smapiMetaBuildCode
                     if (!build.isNullOrEmpty()) {
                         append(" (Build ").append(build).append(')')
@@ -1094,6 +1284,75 @@ private fun HomeTabContent(
                     checked = moduleState.enableSmapi,
                     onCheckedChange = onToggleSmapi
                 )
+                if (hasRoot) {
+                    var showSettingsDialog by remember { mutableStateOf(false) }
+                    val curSettings = rootState.settings
+                    var draftNoMods by remember(showSettingsDialog) { mutableStateOf(curSettings.noMods) }
+                    var draftSkipIntro by remember(showSettingsDialog) { mutableStateOf(curSettings.skipIntro) }
+                    var draftAdb by remember(showSettingsDialog) { mutableStateOf(curSettings.adb) }
+                    var draftRewriteCache by remember(showSettingsDialog) { mutableStateOf(curSettings.rewriteCacheEnabled) }
+
+                    ArrowPreference(
+                        title = stringResource(R.string.pref_smapi_settings_title),
+                        summary = stringResource(R.string.pref_smapi_settings_summary),
+                        onClick = { showSettingsDialog = true }
+                    )
+
+                    OverlayDialog(
+                        show = showSettingsDialog,
+                        title = stringResource(R.string.smapi_settings_dialog_title),
+                        onDismissRequest = { showSettingsDialog = false }
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SwitchPreference(
+                                title = stringResource(R.string.smapi_setting_no_mods_title),
+                                summary = stringResource(R.string.smapi_setting_no_mods_summary),
+                                checked = draftNoMods,
+                                onCheckedChange = { draftNoMods = it }
+                            )
+                            SwitchPreference(
+                                title = stringResource(R.string.smapi_setting_skip_intro_title),
+                                summary = stringResource(R.string.smapi_setting_skip_intro_summary),
+                                checked = draftSkipIntro,
+                                onCheckedChange = { draftSkipIntro = it }
+                            )
+                            SwitchPreference(
+                                title = stringResource(R.string.smapi_setting_adb_title),
+                                summary = stringResource(R.string.smapi_setting_adb_summary),
+                                checked = draftAdb,
+                                onCheckedChange = { draftAdb = it }
+                            )
+                            SwitchPreference(
+                                title = stringResource(R.string.smapi_setting_rewrite_cache_title),
+                                summary = stringResource(R.string.smapi_setting_rewrite_cache_summary),
+                                checked = draftRewriteCache,
+                                onCheckedChange = { draftRewriteCache = it }
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                TextButton(
+                                    text = stringResource(R.string.btn_cancel),
+                                    onClick = { showSettingsDialog = false },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.textButtonColors()
+                                )
+                                TextButton(
+                                    text = stringResource(R.string.btn_save),
+                                    onClick = {
+                                        showSettingsDialog = false
+                                        onSaveSmapiSettings(draftNoMods, draftSkipIntro, draftAdb, draftRewriteCache)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.textButtonColorsPrimary()
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1184,10 +1443,20 @@ private fun ModsTabContent(
 ) {
     val hasRoot = rootState?.hasRoot == true
     val mods = rootState?.mods.orEmpty()
+    val noModsActive = rootState?.settings?.noMods == true
     val enabledCount = mods.count { it.enabled }
+    val disabledCount = mods.size - enabledCount
+    var filterMode by rememberSaveable { mutableStateOf(ModFilterMode.All) }
 
-    val visibleMods = remember(mods, searchQuery, sortMode, sortDescending) {
-        val filtered = mods.filter { matchesModSearchQuery(searchQuery, it) }
+    val visibleMods = remember(mods, searchQuery, sortMode, sortDescending, filterMode) {
+        val filtered = mods.filter { mod ->
+            val matchesFilter = when (filterMode) {
+                ModFilterMode.All -> true
+                ModFilterMode.Enabled -> mod.enabled
+                ModFilterMode.Disabled -> !mod.enabled
+            }
+            matchesFilter && matchesModSearchQuery(searchQuery, mod)
+        }
         val secondaryComparator: Comparator<InstalledModInfo> = when (sortMode) {
             ModSortMode.Name -> {
                 if (sortDescending) {
@@ -1202,6 +1471,15 @@ private fun ModsTabContent(
                         .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
                 } else {
                     compareBy<InstalledModInfo> { it.modifiedEpochSec }
+                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
+                }
+            }
+            ModSortMode.Size -> {
+                if (sortDescending) {
+                    compareByDescending<InstalledModInfo> { it.sizeKb }
+                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
+                } else {
+                    compareBy<InstalledModInfo> { it.sizeKb }
                         .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
                 }
             }
@@ -1287,6 +1565,54 @@ private fun ModsTabContent(
         }
 
         if (hasRoot) {
+            if (noModsActive) {
+                item(key = "mods-nomods-banner") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.defaultColors(
+                            color = MiuixTheme.colorScheme.errorContainer
+                        ),
+                        insideMargin = PaddingValues(14.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.mods_no_mods_banner),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+
+            if (mods.isNotEmpty()) {
+                item(key = "mods-filter-chips") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val chipData = listOf(
+                            ModFilterMode.All to stringResource(R.string.mods_filter_all, mods.size),
+                            ModFilterMode.Enabled to stringResource(R.string.mods_filter_enabled, enabledCount),
+                            ModFilterMode.Disabled to stringResource(R.string.mods_filter_disabled, disabledCount)
+                        )
+                        chipData.forEach { (mode, label) ->
+                            val selected = filterMode == mode
+                            TextButton(
+                                text = label,
+                                onClick = { filterMode = mode },
+                                modifier = Modifier.weight(1f),
+                                colors = if (selected) {
+                                    ButtonDefaults.textButtonColorsPrimary()
+                                } else {
+                                    ButtonDefaults.textButtonColors()
+                                },
+                                insideMargin = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             item(key = "mods-section-title") {
                 val title = when {
                     mods.isEmpty() -> stringResource(R.string.mods_list_empty_title)
@@ -1321,7 +1647,11 @@ private fun ModsTabContent(
                         insideMargin = PaddingValues(16.dp)
                     ) {
                         Text(
-                            text = stringResource(R.string.mods_no_match, searchQuery.trim()),
+                            text = if (searchQuery.isNotBlank()) {
+                                stringResource(R.string.mods_no_match, searchQuery.trim())
+                            } else {
+                                stringResource(R.string.mods_no_match_filter)
+                            },
                             fontSize = 13.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                         )
@@ -1340,7 +1670,7 @@ private fun ModsTabContent(
                                 summary = summaryText,
                                 enabled = !modBusy,
                                 titleColor = BasicComponentDefaults.titleColor(
-                                    color = if (mod.enabled) {
+                                    color = if (mod.enabled && !noModsActive) {
                                         MiuixTheme.colorScheme.onSurface
                                     } else {
                                         MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -1350,7 +1680,7 @@ private fun ModsTabContent(
                                     Switch(
                                         checked = mod.enabled,
                                         onCheckedChange = { checked -> onToggleMod(mod, checked) },
-                                        enabled = !modBusy
+                                        enabled = !modBusy && !noModsActive
                                     )
                                 },
                                 onClick = {
@@ -1878,7 +2208,11 @@ private fun SectionTitle(text: String) {
 
 @Composable
 private fun buildModRowSummary(mod: InstalledModInfo): String {
-    val disabledText = stringResource(R.string.mod_row_disabled)
+    val disabledText = if (mod.disabledViaSettings) {
+        stringResource(R.string.mods_disabled_via_settings)
+    } else {
+        stringResource(R.string.mod_row_disabled)
+    }
     val folderFallback = stringResource(R.string.mod_row_folder_fallback)
     return buildString {
         if (!mod.enabled) append(disabledText)
@@ -1890,6 +2224,10 @@ private fun buildModRowSummary(mod: InstalledModInfo): String {
             if (isNotEmpty()) append(" · ")
             append(mod.author)
         }
+        if (mod.sizeKb > 0L) {
+            if (isNotEmpty()) append(" · ")
+            append(formatSizeKb(mod.sizeKb))
+        }
         if (mod.modifiedEpochSec > 0L) {
             if (isNotEmpty()) append(" · ")
             append(formatEpochDate(mod.modifiedEpochSec))
@@ -1898,6 +2236,263 @@ private fun buildModRowSummary(mod: InstalledModInfo): String {
             append(if (mod.hasManifest) mod.folderName else folderFallback)
         }
     }
+}
+
+private fun formatSizeKb(sizeKb: Long): String {
+    return if (sizeKb >= 1024L) {
+        String.format(Locale.US, "%.1f MB", sizeKb / 1024.0)
+    } else {
+        "$sizeKb KB"
+    }
+}
+
+@Composable
+private fun SavesTabContent(
+    listState: LazyListState,
+    scrollBehavior: top.yukonga.miuix.kmp.basic.ScrollBehavior,
+    contentPadding: PaddingValues,
+    rootState: RootStardewState?,
+    statusMessage: String,
+    saveBusy: Boolean,
+    onImportSaveZip: () -> Unit,
+    onExportSave: (SavedGameInfo) -> Unit,
+    onDeleteSave: (SavedGameInfo) -> Unit,
+    onRequestRoot: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    val hasRoot = rootState?.hasRoot == true
+    val saves = rootState?.saves.orEmpty()
+    var activeSave by remember { mutableStateOf<SavedGameInfo?>(null) }
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection)
+            .overScrollVertical(),
+        contentPadding = contentPadding,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "saves-action-card") {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                insideMargin = PaddingValues(16.dp)
+            ) {
+                Text(
+                    text = when {
+                        rootState == null -> stringResource(R.string.mods_checking_root)
+                        !hasRoot -> stringResource(R.string.mods_need_root)
+                        saves.isEmpty() -> stringResource(R.string.saves_none)
+                        else -> pluralStringResource(R.plurals.saves_count_summary, saves.size, saves.size)
+                    },
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurfaceContainer
+                )
+                Text(
+                    text = stringResource(R.string.saves_install_hint),
+                    modifier = Modifier.padding(top = 4.dp),
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+                if (statusMessage.isNotEmpty()) {
+                    Text(
+                        text = statusMessage,
+                        modifier = Modifier.padding(top = 8.dp),
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.primary
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (rootState != null && !hasRoot) {
+                        TextButton(
+                            text = stringResource(R.string.btn_grant_root),
+                            onClick = onRequestRoot,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.textButtonColorsPrimary()
+                        )
+                    } else {
+                        TextButton(
+                            text = stringResource(if (saveBusy) R.string.btn_processing else R.string.btn_import_save_zip),
+                            onClick = onImportSaveZip,
+                            enabled = hasRoot && !saveBusy,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.textButtonColorsPrimary()
+                        )
+                    }
+                    TextButton(
+                        text = stringResource(R.string.btn_refresh),
+                        onClick = onRefresh,
+                        colors = ButtonDefaults.textButtonColors()
+                    )
+                }
+            }
+        }
+
+        if (hasRoot) {
+            item(key = "saves-section-title") {
+                SectionTitle(text = stringResource(R.string.saves_list_title))
+            }
+            if (saves.isEmpty()) {
+                item(key = "saves-empty-card") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        insideMargin = PaddingValues(16.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.saves_empty_desc),
+                            fontSize = 13.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
+                }
+            } else {
+                item(key = "saves-list-card") {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        saves.forEachIndexed { index, save ->
+                            if (index > 0) {
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            }
+                            BasicComponent(
+                                title = save.farmName,
+                                summary = buildSaveRowSummary(save),
+                                enabled = !saveBusy,
+                                onClick = {
+                                    activeSave = save
+                                    confirmDelete = false
+                                    showSaveDialog = true
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val dialogSave = activeSave
+    OverlayDialog(
+        show = showSaveDialog && dialogSave != null,
+        title = dialogSave?.farmName.orEmpty(),
+        summary = dialogSave?.let { save ->
+            if (confirmDelete) {
+                stringResource(R.string.save_dialog_confirm_delete, save.folderName)
+            } else {
+                buildSaveRowSummary(save) + "\nSaves/${save.folderName}"
+            }
+        },
+        onDismissRequest = {
+            showSaveDialog = false
+            confirmDelete = false
+        }
+    ) {
+        if (dialogSave != null) {
+            if (confirmDelete) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        text = stringResource(R.string.btn_cancel),
+                        onClick = { confirmDelete = false },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColors()
+                    )
+                    TextButton(
+                        text = stringResource(R.string.btn_confirm_delete),
+                        onClick = {
+                            showSaveDialog = false
+                            confirmDelete = false
+                            onDeleteSave(dialogSave)
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColors(
+                            color = MiuixTheme.colorScheme.error,
+                            textColor = Color.White
+                        )
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        text = stringResource(R.string.btn_export_save),
+                        onClick = {
+                            showSaveDialog = false
+                            onExportSave(dialogSave)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.textButtonColorsPrimary()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TextButton(
+                            text = stringResource(R.string.btn_delete),
+                            onClick = { confirmDelete = true },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.textButtonColors(
+                                textColor = MiuixTheme.colorScheme.error
+                            )
+                        )
+                        TextButton(
+                            text = stringResource(R.string.btn_close),
+                            onClick = { showSaveDialog = false },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.textButtonColors()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun buildSaveRowSummary(save: SavedGameInfo): String {
+    val seasonName = when (save.season) {
+        0 -> stringResource(R.string.save_season_spring)
+        1 -> stringResource(R.string.save_season_summer)
+        2 -> stringResource(R.string.save_season_fall)
+        3 -> stringResource(R.string.save_season_winter)
+        else -> ""
+    }
+    val dateLabel = if (save.hasGameDate && seasonName.isNotEmpty()) {
+        stringResource(R.string.save_date_format, save.year, seasonName, save.day)
+    } else ""
+    val farmTypeLabel = when (save.farmType) {
+        0 -> stringResource(R.string.save_farm_standard)
+        1 -> stringResource(R.string.save_farm_riverland)
+        2 -> stringResource(R.string.save_farm_forest)
+        3 -> stringResource(R.string.save_farm_hilltop)
+        4 -> stringResource(R.string.save_farm_wilderness)
+        5 -> stringResource(R.string.save_farm_four_corners)
+        6 -> stringResource(R.string.save_farm_beach)
+        7 -> stringResource(R.string.save_farm_meadowlands)
+        else -> ""
+    }
+    val playTimeLabel = if (save.hasPlayTime) {
+        val totalMinutes = save.playTimeMs / 60_000L
+        stringResource(R.string.save_playtime_format, totalMinutes / 60L, totalMinutes % 60L)
+    } else ""
+    return buildList {
+        if (dateLabel.isNotEmpty()) add(dateLabel)
+        if (farmTypeLabel.isNotEmpty()) add(farmTypeLabel)
+        if (save.hasMoney) add("${save.money}g")
+        if (playTimeLabel.isNotEmpty()) add(playTimeLabel)
+        if (save.sizeKb > 0L) add(formatSizeKb(save.sizeKb))
+        if (save.lastModifiedSec > 0L) add(formatEpochDate(save.lastModifiedSec))
+    }.joinToString(" · ").ifEmpty { save.folderName }
 }
 
 private fun formatEpochDate(epochSec: Long): String {
@@ -2015,6 +2610,35 @@ private object TabIcons {
                 verticalLineTo(3.5f)
                 lineTo(18.5f, 9f)
                 horizontalLineTo(13f)
+                close()
+            }
+        }.build()
+    }
+
+    val Saves: ImageVector by lazy {
+        ImageVector.Builder("TabSaves", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = SolidColor(Color.Black), pathFillType = PathFillType.NonZero) {
+                moveTo(17f, 3f)
+                horizontalLineTo(5f)
+                curveTo(3.89f, 3f, 3f, 3.9f, 3f, 5f)
+                verticalLineTo(19f)
+                curveTo(3f, 20.1f, 3.89f, 21f, 5f, 21f)
+                horizontalLineTo(19f)
+                curveTo(20.1f, 21f, 21f, 20.1f, 21f, 19f)
+                verticalLineTo(7f)
+                lineTo(17f, 3f)
+                close()
+                moveTo(12f, 19f)
+                curveTo(10.34f, 19f, 9f, 17.66f, 9f, 16f)
+                curveTo(9f, 14.34f, 10.34f, 13f, 12f, 13f)
+                curveTo(13.66f, 13f, 15f, 14.34f, 15f, 16f)
+                curveTo(15f, 17.66f, 13.66f, 19f, 12f, 19f)
+                close()
+                moveTo(15f, 9f)
+                horizontalLineTo(5f)
+                verticalLineTo(5f)
+                horizontalLineTo(15f)
+                verticalLineTo(9f)
                 close()
             }
         }.build()

@@ -215,4 +215,66 @@
     <string name="err_not_zip_archive">Only .zip mod archives are supported (non-zip detected; convert rar/7z to zip first)</string>
     <string name="err_invalid_folder_name">Illegal folder name</string>
     <string name="err_root_cmd_timeout">Root command timed out</string>
+
+    <string name="tab_saves_title">Saves</string>
+    <string name="tab_saves_nav">Saves</string>
+
+    <string name="pref_smapi_settings_title">SMAPI Settings</string>
+    <string name="pref_smapi_settings_summary">Configure .smapi/settings.json options</string>
+    <string name="smapi_settings_dialog_title">SMAPI Settings (settings.json)</string>
+    <string name="smapi_setting_no_mods_title">Disable All Mods (NoMods)</string>
+    <string name="smapi_setting_no_mods_summary">Skip loading every mod in Mods folder</string>
+    <string name="smapi_setting_skip_intro_title">Skip Intro Animation</string>
+    <string name="smapi_setting_skip_intro_summary">Show title buttons immediately on startup</string>
+    <string name="smapi_setting_adb_title">ADB Integration</string>
+    <string name="smapi_setting_adb_summary">Mirror SMAPI output to Android logcat</string>
+    <string name="smapi_setting_rewrite_cache_title">Rewrite Cache</string>
+    <string name="smapi_setting_rewrite_cache_summary">Cache rewritten mod DLLs for faster loading</string>
+    <string name="msg_smapi_settings_saved">SMAPI settings saved</string>
+    <string name="msg_smapi_settings_save_failed">Failed to save settings: %1$s</string>
+
+    <string name="mods_no_mods_banner">NoMods is enabled in settings.json — all mods are skipped on launch.</string>
+    <string name="mods_filter_all">All (%1$d)</string>
+    <string name="mods_filter_enabled">Enabled (%1$d)</string>
+    <string name="mods_filter_disabled">Disabled (%1$d)</string>
+    <string name="mods_sort_size">Size</string>
+    <string name="mods_disabled_via_settings">Disabled (settings.json)</string>
+    <string name="mods_no_match_filter">No mods match the current filter.</string>
+    <string name="msg_log_share_copied">Copied Discord share text &amp; link</string>
+
+    <plurals name="saves_count_summary">
+        <item quantity="one">%1$d save found</item>
+        <item quantity="other">%1$d saves found</item>
+    </plurals>
+    <string name="saves_none">No saves found</string>
+    <string name="saves_install_hint">Import .zip save archives or export existing saves for backup</string>
+    <string name="btn_import_save_zip">Import Save (.zip)</string>
+    <string name="btn_export_save">Export (.zip)</string>
+    <string name="saves_list_title">Save List · Tap for actions</string>
+    <string name="saves_empty_desc">No Stardew Valley saves found in Android/data/…/files/Saves.</string>
+    <string name="save_season_spring">Spring</string>
+    <string name="save_season_summer">Summer</string>
+    <string name="save_season_fall">Fall</string>
+    <string name="save_season_winter">Winter</string>
+    <string name="save_date_format">Year %1$d %2$s %3$d</string>
+    <string name="save_playtime_format">%1$dh %2$dm</string>
+    <string name="save_farm_standard">Standard Farm</string>
+    <string name="save_farm_riverland">Riverland Farm</string>
+    <string name="save_farm_forest">Forest Farm</string>
+    <string name="save_farm_hilltop">Hill-top Farm</string>
+    <string name="save_farm_wilderness">Wilderness Farm</string>
+    <string name="save_farm_four_corners">Four Corners Farm</string>
+    <string name="save_farm_beach">Beach Farm</string>
+    <string name="save_farm_meadowlands">Meadowlands Farm</string>
+    <string name="save_dialog_confirm_delete">Permanently delete Saves/%1$s?</string>
+    <string name="msg_save_imported_one">Imported save %1$s</string>
+    <plurals name="msg_save_imported_multi">
+        <item quantity="one">Imported %1$d save</item>
+        <item quantity="other">Imported %1$d saves</item>
+    </plurals>
+    <string name="msg_save_exported">Exported %1$s (%2$d KB)</string>
+    <string name="msg_save_deleted">Deleted save %1$s</string>
+    <string name="err_save_zip_invalid">SaveGameInfo not found in archive. Please select a valid Stardew save .zip</string>
+    <string name="err_save_import_failed">Failed to import save archive</string>
+    <string name="err_save_export_failed">Failed to export save archive</string>
 </resources>

@@ -344,11 +344,15 @@ class SmapiXposedModule : XposedModule() {
         val gameVersionName = runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull() ?: "1.6.15.3"
+        val externalFilesDir = context.getExternalFilesDir(null)?.absolutePath ?: ""
+        val smapixVersionName = io.github.dszsu.smapix.BuildConfig.VERSION_NAME
+        val smapixVersionCode = io.github.dszsu.smapix.BuildConfig.VERSION_CODE
 
         val configText = buildString {
             append("bclDir=").append(bclDir.absolutePath).append('\n')
             append("bootstrapDir=").append(bootstrapDir.absolutePath).append('\n')
             append("assembliesDir=").append(assembliesDir.absolutePath).append('\n')
+            append("externalFilesDir=").append(externalFilesDir).append('\n')
             append("smapiZipPath=").append(smapiZip?.absolutePath ?: "").append('\n')
             append("nativeLibDir=").append(nativeDir.absolutePath).append('\n')
             append("baseApkPath=").append(baseApk).append('\n')
@@ -356,6 +360,8 @@ class SmapiXposedModule : XposedModule() {
             append("smapiZipStamp=").append(preparedSmapiStamp).append('\n')
             append("gameStamp=").append(gameStamp).append('\n')
             append("gameVersionName=").append(gameVersionName).append('\n')
+            append("smapixVersionName=").append(smapixVersionName).append('\n')
+            append("smapixVersionCode=").append(smapixVersionCode).append('\n')
             append("enableSmapi=").append(smapiEnabledFlag && hasSmapiZip).append('\n')
         }
 

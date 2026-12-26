@@ -15,10 +15,12 @@ An LSPosed module for native-process SMAPI loading in Stardew Valley on Android.
 
 - **原生进程加载**：直接注入正版《星露谷物语》（`com.chucklefish.stardewvalley`）原应用进程加载 SMAPI，无需克隆游戏资源或另起独立包名启动器，完整保留原包名环境、原生入口与存档路径。
 - **一键切换原版 / SMAPI**：在模块主页开关「启用 SMAPI」，无需卸载重装即可切换模组模式与原版模式。
-- **更新检测**：自动检测 [SMAPI for Android](https://github.com/NRTnarathip/SMAPI-Android-1.6/releases) 与 SMAPIX 最新版本并提示升级。
-- **内置模组管理与配置编辑**：支持导入 `.zip` 格式模组包（兼容单模组、嵌套目录与多模组整合包，更新时保留原有 `config.json`）、搜索过滤、多维度排序、一键启用/禁用与删除，并内置模组 `.json` 配置编辑器（虚拟化表单与大文件分段源码双模式）。
-- **模组菜单触控与游标适配**：在第三方 SMAPI 模组菜单（如 Generic Mod Config Menu、CJB Cheats Menu 等）下自动接管触控并显示星露谷官方箭头光标，支持悬停点击、下拉框选择、滑条横拖、垂直滑动与惯性滚动以及长按右键。
-- **完整日志筛选、复制与一键上传分享**：支持完整载入与复制 `SMAPI 日志`（`SMAPI-latest.txt`）及`引导日志`（`bootstrap.log`），支持按严重级别（错误 / 警告 / 信息 / 调试 / 追踪）筛选，以及一键上传至 [smapi.io/log](https://smapi.io/log) 并自动缓存相同日志的分享链接。
+- **更新检测**：自动检测 [SMAPI for Android](https://github.com/NRTnarathip/SMAPI-Android/releases) 与 SMAPIX 最新版本并提示升级。
+- **兼容 SMAPI 4.5.2.x 与独立渲染线程**：适配新版 `StardewModdingAPI.Android.*` 命名空间与 `.smapi/settings.json` 合并迁移；在支持 `GameThreadAffinity` 的版本上自动启用独立游戏线程（`RenderOnUIThread = false`）并异步派发生命周期回调，避免模组加载期间触发 ANR。
+- **内置模组管理与配置编辑**：支持多选导入 `.zip` 模组包（按 `UniqueID` 匹配覆盖并保留原有 `config.json`）、`All` / `Enabled` / `Disabled` 状态筛选、按名称 / 修改时间 / 大小排序、优先使用 `settings.json` 的 `DisabledMods` 启停（兼容旧版 `.目录名` 回退）、`NoMods` 全局警告横幅，并内置模组 `.json` 配置编辑器。
+- **存档管理**：新增「存档」标签页，支持查看农场名称、日期、类型、金币与游玩时长，支持 `.zip` 存档导入、导出备份与删除。
+- **模组菜单触控与游标适配**：在第三方 SMAPI 模组菜单（如 Generic Mod Config Menu、CJB Cheats Menu 等）下自动接管触控并显示星露谷官方箭头光标，支持悬停点击、下拉框选择、滑条横拖、垂直滑动与惯性滚动以及长按右键；SMAPI 内置日志查看器打开时自动退让避免输入冲突。
+- **完整日志筛选、复制与一键上传分享**：支持完整载入与复制 `SMAPI 日志`（`SMAPI-latest.txt`）及`引导日志`（`bootstrap.log`），支持按严重级别筛选，以及一键上传至 [smapi.io/log](https://smapi.io/log) 并复制带游戏/SMAPIX/SMAPI 版本与提交号的 Discord Markdown 分享文本。
 - **多语言界面**：默认英文，自动适配简体中文与繁体中文。
 
 ### 环境要求
@@ -46,7 +48,8 @@ An LSPosed module for native-process SMAPI loading in Stardew Valley on Android.
 #### 主页
 - 查看当前环境检测状态（游戏版本、LSPosed 框架与作用域、Root 授权状态、SMAPI 核心包版本与 Build Code）。
 - 「**启用 SMAPI**」开关：开启时注入加载 SMAPI 与模组；关闭时以原版游戏直接启动。
-- 「**SMAPI 核心包**」：随时导入或更换新版本的 `SMAPI-Android-*.zip`。
+- **「SMAPI 设置 (settings.json)」**：在主页直接开关 `NoMods`、`SkipIntro`、`Adb` 与 `RewriteCache.Enabled`。
+- **「SMAPI 核心包」**：随时导入或更换新版本的 `SMAPI-Android-*.zip`（校验 `StardewModdingAPI.dll` 与 `smapi-internal/`）。
 - 「**SMAPI 更新检测**」与「**SMAPIX 更新检测**」：检查 GitHub Releases 最新版本并在有更新时直接跳转发布页。
 
 #### 模组
@@ -145,10 +148,12 @@ SMAPIX/
 
 - **Native-Process Loading**: Injects SMAPI directly into the official Stardew Valley app process (`com.chucklefish.stardewvalley`) without cloning game assets or running a separate wrapper launcher package, preserving the original app identity, entry point, and save environment.
 - **One-Tap Vanilla / SMAPI Toggle**: Toggle **Enable SMAPI** on the Home tab to switch between modded and vanilla launches without reinstalling anything.
-- **Update Checks**: Checks [SMAPI for Android](https://github.com/NRTnarathip/SMAPI-Android-1.6/releases) and SMAPIX GitHub Releases and opens the download page when an update is available.
-- **Built-in Mod Manager & Config Editor**: Import `.zip` mod archives (single mod, nested folder, or multi-mod packs, preserving existing `config.json` on updates), search and sort mods, toggle enable/disable or delete, and edit `.json` configs in either a virtualized Form view or block-segmented Raw JSON editor for large files.
-- **Mod Menu Touch & Cursor Adapter**: Automatically enables Stardew-style arrow cursor and touch translation on top-level third-party mod menus (such as Generic Mod Config Menu and CJB Cheats Menu), supporting hover-tap, dropdown selection, horizontal slider drag, inertial vertical scroll, and 650ms long-press right click.
-- **Full Log Viewer & smapi.io Upload**: View and copy the full `SMAPI-latest.txt` and `bootstrap.log` without truncation, filter by severity (`Error` / `Warn` / `Info` / `Debug` / `Trace`), and upload logs to [smapi.io/log](https://smapi.io/log) with hash-based URL caching.
+- **Update Checks**: Checks [SMAPI for Android](https://github.com/NRTnarathip/SMAPI-Android/releases) and SMAPIX GitHub Releases and opens the download page when an update is available.
+- **SMAPI 4.5.2.x & Dedicated Render Thread**: Supports the modern `StardewModdingAPI.Android.*` namespace and `.smapi/settings.json` merging; enables `RenderOnUIThread = false` with async lifecycle dispatching on SMAPI builds providing `GameThreadAffinity`, preventing ANRs during mod loading.
+- **Built-in Mod Manager & Config Editor**: Multi-select `.zip` mod installation (updates match existing folders by `UniqueID` and preserve `config.json`), `All` / `Enabled` / `Disabled` filter chips, sort by Name / Date / Size, `DisabledMods` toggling via `settings.json` (with legacy `.folder` fallback), `NoMods` warning banner, and virtualized Form / segmented Raw `.json` config editor.
+- **Save Manager**: Dedicated **Saves** tab showing farm name, in-game date, farm type, gold, and play time, with `.zip` import, backup export, and deletion.
+- **Mod Menu Touch & Cursor Adapter**: Automatically enables Stardew-style arrow cursor and touch translation on top-level third-party mod menus (such as Generic Mod Config Menu and CJB Cheats Menu), yielding automatically when SMAPI's built-in log viewer is open.
+- **Full Log Viewer & smapi.io Upload**: View and copy the full `SMAPI-latest.txt` and `bootstrap.log` without truncation, filter by severity, and upload logs to [smapi.io/log](https://smapi.io/log) copying a Discord-ready Markdown header with Game, SMAPIX, and SMAPI version/commit metadata.
 - **Multilingual UI**: Defaults to English and automatically follows Simplified and Traditional Chinese system locales.
 
 ### Requirements
@@ -176,7 +181,8 @@ SMAPIX/
 #### Home
 - Inspect environment status (game version, LSPosed framework & scope, Root status, installed SMAPI version & build code).
 - **Enable SMAPI** switch: load SMAPI and mods when enabled, or launch vanilla when disabled.
-- **SMAPI Core Package**: import or replace `SMAPI-Android-*.zip` anytime.
+- **SMAPI Settings (`settings.json`)**: toggle `NoMods`, `SkipIntro`, `Adb`, and `RewriteCache.Enabled` directly from the Home tab.
+- **SMAPI Core Package**: import or replace `SMAPI-Android-*.zip` anytime (validates `StardewModdingAPI.dll` and `smapi-internal/`).
 - **Check SMAPI Update** & **Check SMAPIX Update**: check GitHub Releases for newer builds.
 
 #### Mods

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.Loader;
 using HarmonyLib;
 
@@ -12,6 +13,21 @@ internal static class MainActivityHooks
     private static Type? _cecilModuleDefType;
     private static Type? _cecilReaderParamsType;
     private static MethodInfo? _cecilReadModuleMethod;
+
+    // Dedicated render-thread support (SMAPI 4.5.2.3+)
+    private static bool _useRenderThread;
+    private static FieldInfo? _fiRenderOnUiThread;
+    private static FieldInfo? _fiMainActivityGame1;
+    private static FieldInfo? _fiMainActivityIsPaused;
+    private static MethodInfo? _miSetImmersive;
+    private static MethodInfo? _miGameOnAppPause;
+    private static MethodInfo? _miGameOnAppResume;
+    private static MethodInfo? _miGame1EmergencyBackup;
+    private static MethodInfo? _miEnqueueMainThread;
+    private static Action<object>? _callBaseOnPause;
+    private static Action<object>? _callBaseOnResume;
+    private static MethodInfo? _miGameViewResume;
+    private static PropertyInfo? _piGameViewRenderOnUiThread;
 
     public static void Install(string assembliesDir)
     {
@@ -59,10 +75,240 @@ internal static class MainActivityHooks
                 prefix: new HarmonyMethod(typeof(MainActivityHooks), nameof(Prefix_CheckStorageMigration)));
         }
 
+        var onCreate = mainActivityType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .FirstOrDefault(m => m.Name == "OnCreate" && m.GetParameters().Length == 1);
+        if (onCreate != null)
+        {
+            harmony.Patch(
+                onCreate,
+                prefix: new HarmonyMethod(typeof(MainActivityHooks), nameof(Prefix_OnCreate_Guard)));
+        }
+
+        InstallRenderThreadAndLifecycleHooks(harmony, svAsm, mgAsm, mainActivityType);
         InstallSmapiDiagnosticsAndShims(harmony);
         ModMenuInputAdapter.Install(harmony, svAsm, mgAsm, _smapiAssembly);
 
-        BootstrapLog.Info("Installed Harmony hook on StardewValley.MainActivity.OnCreatePartTwo");
+        BootstrapLog.Info($"Installed Harmony hooks on StardewValley.MainActivity (renderThread={_useRenderThread})");
+    }
+
+    private static void InstallRenderThreadAndLifecycleHooks(
+        Harmony harmony,
+        Assembly svAsm,
+        Assembly? mgAsm,
+        Type mainActivityType)
+    {
+        if (_smapiAssembly == null || mgAsm == null) return;
+
+        var hasAffinity = _smapiAssembly.GetType("StardewModdingAPI.Android.Threading.GameThreadAffinity") != null;
+        var hasFullscreenPatch = _smapiAssembly.GetType("StardewModdingAPI.Android.Threading.FullscreenUiThreadPatch") != null;
+        var hasSysUiPatch = _smapiAssembly.GetType("StardewModdingAPI.Android.Threading.SystemUiThreadPatch") != null;
+        var dispatcherType = _smapiAssembly.GetType("StardewModdingAPI.Android.Threading.AsyncTaskDispatcher");
+        _miEnqueueMainThread = dispatcherType?.GetMethod(
+            "EnqueueMainThread",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
+            null,
+            new[] { typeof(Task), typeof(string) },
+            null);
+
+        if (!hasAffinity || !hasFullscreenPatch || !hasSysUiPatch || _miEnqueueMainThread == null)
+        {
+            BootstrapLog.Info($"SMAPI render-thread prerequisites missing (affinity={hasAffinity}, fullscreen={hasFullscreenPatch}, sysui={hasSysUiPatch}, queue={_miEnqueueMainThread != null}); keeping RenderOnUIThread=true");
+            return;
+        }
+
+        var androidGameActivityType = mgAsm.GetType("Microsoft.Xna.Framework.AndroidGameActivity");
+        var gameViewType = mgAsm.GetType("Microsoft.Xna.Framework.MonoGameAndroidGameView");
+        _fiRenderOnUiThread = androidGameActivityType?.GetField("RenderOnUIThread", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        _piGameViewRenderOnUiThread = gameViewType?.GetProperty("RenderOnUIThread", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        _miGameViewResume = gameViewType?.GetMethod("Resume", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+        var gameViewRun = gameViewType?.GetMethod("Run", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+
+        if (_fiRenderOnUiThread == null || gameViewRun == null || _miGameViewResume == null || _piGameViewRenderOnUiThread == null)
+        {
+            BootstrapLog.Warn("MonoGame RenderOnUIThread members not found; keeping RenderOnUIThread=true");
+            return;
+        }
+
+        _useRenderThread = true;
+
+        // Exact equivalent of upstream RenderThreadTool.Apply: call Resume() before Run() when RenderOnUIThread=false
+        harmony.Patch(
+            gameViewRun,
+            prefix: new HarmonyMethod(typeof(MainActivityHooks), nameof(Prefix_GameViewRun)));
+
+        // Move MainActivity.OnPause / OnResume game callbacks off the Android UI thread
+        try
+        {
+            _fiMainActivityGame1 = AccessTools.Field(mainActivityType, "_game1");
+            _fiMainActivityIsPaused = AccessTools.Field(mainActivityType, "isPaused");
+            _miSetImmersive = AccessTools.Method(mainActivityType, "SetImmersive", Type.EmptyTypes);
+            var game1Type = svAsm.GetType("StardewValley.Game1");
+            _miGameOnAppPause = _fiMainActivityGame1?.FieldType.GetMethod("OnAppPause", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            _miGameOnAppResume = _fiMainActivityGame1?.FieldType.GetMethod("OnAppResume", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            _miGame1EmergencyBackup = game1Type?.GetMethod("emergencyBackup", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+
+            var baseOnPause = androidGameActivityType?.GetMethod("OnPause", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            var baseOnResume = androidGameActivityType?.GetMethod("OnResume", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            var mainOnPause = mainActivityType.GetMethod("OnPause", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null);
+            var mainOnResume = mainActivityType.GetMethod("OnResume", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null);
+
+            if (baseOnPause != null && mainOnPause != null)
+            {
+                _callBaseOnPause = BuildNonVirtualVoidCall(baseOnPause);
+                harmony.Patch(mainOnPause, prefix: new HarmonyMethod(typeof(MainActivityHooks), nameof(Prefix_MainActivityOnPause)));
+            }
+            if (baseOnResume != null && mainOnResume != null)
+            {
+                _callBaseOnResume = BuildNonVirtualVoidCall(baseOnResume);
+                harmony.Patch(mainOnResume, prefix: new HarmonyMethod(typeof(MainActivityHooks), nameof(Prefix_MainActivityOnResume)));
+            }
+
+            BootstrapLog.Info($"RenderThread lifecycle patches installed (onPause={_callBaseOnPause != null}, onResume={_callBaseOnResume != null})");
+        }
+        catch (Exception ex)
+        {
+            BootstrapLog.Warn($"Lifecycle thread dispatch patch skipped: {ex.Message}");
+        }
+    }
+
+    private static Action<object> BuildNonVirtualVoidCall(MethodInfo baseMethod)
+    {
+        var dm = new DynamicMethod(
+            "NonVirt_" + baseMethod.Name,
+            typeof(void),
+            new[] { typeof(object) },
+            typeof(MainActivityHooks).Module,
+            skipVisibility: true);
+        var il = dm.GetILGenerator();
+        il.Emit(OpCodes.Ldarg_0);
+        if (baseMethod.DeclaringType != null)
+        {
+            il.Emit(OpCodes.Castclass, baseMethod.DeclaringType);
+        }
+        il.Emit(OpCodes.Call, baseMethod);
+        il.Emit(OpCodes.Ret);
+        return (Action<object>)dm.CreateDelegate(typeof(Action<object>));
+    }
+
+    private static void EnqueueOnGameThread(Action callback, string label)
+    {
+        if (_miEnqueueMainThread == null)
+        {
+            callback();
+            return;
+        }
+        try
+        {
+            var task = new Task(callback);
+            _miEnqueueMainThread.Invoke(null, new object?[] { task, label });
+        }
+        catch (Exception ex)
+        {
+            BootstrapLog.Error($"EnqueueOnGameThread({label}) failed: {ex.Message}");
+        }
+    }
+
+    private static bool Prefix_OnCreate_Guard()
+    {
+        if (Volatile.Read(ref _smapiStarted) == 1)
+        {
+            BootstrapLog.Warn("MainActivity.OnCreate invoked after SMAPI already started; killing process for clean restart");
+            try
+            {
+                var monoAndroid = AppDomain.CurrentDomain.GetAssemblies()
+                    .FirstOrDefault(a => string.Equals(a.GetName().Name, "Mono.Android", StringComparison.OrdinalIgnoreCase));
+                var procType = monoAndroid?.GetType("Android.OS.Process");
+                var myPid = procType?.GetMethod("MyPid", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
+                var killProc = procType?.GetMethod("KillProcess", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(int) }, null);
+                if (myPid != null && killProc != null)
+                {
+                    var pid = (int)myPid.Invoke(null, null)!;
+                    killProc.Invoke(null, new object[] { pid });
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                BootstrapLog.Error($"KillProcess guard failed: {ex.Message}");
+            }
+            Environment.Exit(0);
+            return false;
+        }
+        return true;
+    }
+
+    private static void Prefix_GameViewRun(object __instance)
+    {
+        try
+        {
+            if (_piGameViewRenderOnUiThread?.GetValue(__instance) is false)
+            {
+                BootstrapLog.Info("RenderThreadTool: Resume() before MonoGameAndroidGameView.Run()");
+                _miGameViewResume?.Invoke(__instance, null);
+            }
+        }
+        catch (Exception ex)
+        {
+            BootstrapLog.Error($"Prefix_GameViewRun failed: {ex.Message}");
+        }
+    }
+
+    private static bool Prefix_MainActivityOnPause(object __instance)
+    {
+        if (_callBaseOnPause == null) return true;
+        try
+        {
+            _fiMainActivityIsPaused?.SetValue(__instance, true);
+            var game = _fiMainActivityGame1?.GetValue(__instance);
+            EnqueueOnGameThread(() =>
+            {
+                try
+                {
+                    if (game != null) _miGameOnAppPause?.Invoke(game, null);
+                    _miGame1EmergencyBackup?.Invoke(null, null);
+                }
+                catch (Exception ex)
+                {
+                    BootstrapLog.Error($"Async OnPause game callback error: {ex.Message}");
+                }
+            }, "MainActivity.OnPause");
+            _callBaseOnPause(__instance);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            BootstrapLog.Error($"Prefix_MainActivityOnPause fallback: {ex.Message}");
+            return true;
+        }
+    }
+
+    private static bool Prefix_MainActivityOnResume(object __instance)
+    {
+        if (_callBaseOnResume == null) return true;
+        try
+        {
+            _callBaseOnResume(__instance);
+            var game = _fiMainActivityGame1?.GetValue(__instance);
+            EnqueueOnGameThread(() =>
+            {
+                try
+                {
+                    if (game != null) _miGameOnAppResume?.Invoke(game, null);
+                }
+                catch (Exception ex)
+                {
+                    BootstrapLog.Error($"Async OnResume game callback error: {ex.Message}");
+                }
+            }, "MainActivity.OnResume");
+            _miSetImmersive?.Invoke(__instance, null);
+            _fiMainActivityIsPaused?.SetValue(__instance, false);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            BootstrapLog.Error($"Prefix_MainActivityOnResume fallback: {ex.Message}");
+            return true;
+        }
     }
 
     private static void LogAsmLocation(string label, Assembly? asm)
@@ -211,8 +457,15 @@ internal static class MainActivityHooks
 
         try
         {
-            BootstrapLog.Info("Entering Prefix_OnCreatePartTwo -> launching SMAPI");
+            BootstrapLog.Info($"Entering Prefix_OnCreatePartTwo -> launching SMAPI (useRenderThread={_useRenderThread})");
             var svAsm = __instance.GetType().Assembly;
+
+            // 0. Switch MonoGame game loop off the Android UI thread on SMAPI 4.5.2.3+
+            if (_useRenderThread && _fiRenderOnUiThread != null)
+            {
+                _fiRenderOnUiThread.SetValue(__instance, false);
+                BootstrapLog.Info("Set AndroidGameActivity.RenderOnUIThread = false");
+            }
 
             // 1. MobileDisplay.SetupDisplaySettings()
             var mobileDisplay = svAsm.GetType("StardewValley.Mobile.MobileDisplay");

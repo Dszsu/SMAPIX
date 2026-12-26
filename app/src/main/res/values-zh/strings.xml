@@ -208,4 +208,64 @@
     <string name="err_not_zip_archive">仅支持 .zip 格式模组包（检测到非 zip 文件，如 rar/7z 请先转为 zip）</string>
     <string name="err_invalid_folder_name">非法目录名</string>
     <string name="err_root_cmd_timeout">Root 命令执行超时</string>
+
+    <string name="tab_saves_title">存档</string>
+    <string name="tab_saves_nav">存档</string>
+
+    <string name="pref_smapi_settings_title">SMAPI 设置</string>
+    <string name="pref_smapi_settings_summary">配置 .smapi/settings.json 选项</string>
+    <string name="smapi_settings_dialog_title">SMAPI 设置 (settings.json)</string>
+    <string name="smapi_setting_no_mods_title">禁用所有模组 (NoMods)</string>
+    <string name="smapi_setting_no_mods_summary">启动时跳过加载 Mods 目录下的所有模组</string>
+    <string name="smapi_setting_skip_intro_title">跳过开场动画</string>
+    <string name="smapi_setting_skip_intro_summary">启动后直接显示标题界面按钮</string>
+    <string name="smapi_setting_adb_title">ADB 调试集成</string>
+    <string name="smapi_setting_adb_summary">将 SMAPI 输出镜像至 Android logcat</string>
+    <string name="smapi_setting_rewrite_cache_title">重写缓存 (RewriteCache)</string>
+    <string name="smapi_setting_rewrite_cache_summary">缓存重写后的模组 DLL 以加快启动</string>
+    <string name="msg_smapi_settings_saved">SMAPI 设置已保存</string>
+    <string name="msg_smapi_settings_save_failed">保存设置失败: %1$s</string>
+
+    <string name="mods_no_mods_banner">settings.json 中已开启 NoMods，启动时将跳过所有模组。</string>
+    <string name="mods_filter_all">全部 (%1$d)</string>
+    <string name="mods_filter_enabled">已启用 (%1$d)</string>
+    <string name="mods_filter_disabled">已禁用 (%1$d)</string>
+    <string name="mods_sort_size">大小</string>
+    <string name="mods_disabled_via_settings">已禁用 (settings.json)</string>
+    <string name="mods_no_match_filter">当前筛选条件下没有模组。</string>
+    <string name="msg_log_share_copied">已复制日志分享文本与链接</string>
+
+    <plurals name="saves_count_summary">
+        <item quantity="other">已找到 %1$d 个存档</item>
+    </plurals>
+    <string name="saves_none">未找到存档</string>
+    <string name="saves_install_hint">支持导入 .zip 存档包或将现有存档导出备份</string>
+    <string name="btn_import_save_zip">导入存档 (.zip)</string>
+    <string name="btn_export_save">导出 (.zip)</string>
+    <string name="saves_list_title">存档列表 · 点击导出或删除</string>
+    <string name="saves_empty_desc">Android/data/…/files/Saves 目录下暂无星露谷存档。</string>
+    <string name="save_season_spring">春</string>
+    <string name="save_season_summer">夏</string>
+    <string name="save_season_fall">秋</string>
+    <string name="save_season_winter">冬</string>
+    <string name="save_date_format">第 %1$d 年 %2$s季 %3$d 日</string>
+    <string name="save_playtime_format">%1$d 小时 %2$d 分</string>
+    <string name="save_farm_standard">标准农场</string>
+    <string name="save_farm_riverland">河边农场</string>
+    <string name="save_farm_forest">森林农场</string>
+    <string name="save_farm_hilltop">山顶农场</string>
+    <string name="save_farm_wilderness">荒野农场</string>
+    <string name="save_farm_four_corners">四角农场</string>
+    <string name="save_farm_beach">海滩农场</string>
+    <string name="save_farm_meadowlands">草原农场</string>
+    <string name="save_dialog_confirm_delete">将彻底删除 Saves/%1$s，确认继续？</string>
+    <string name="msg_save_imported_one">已导入存档 %1$s</string>
+    <plurals name="msg_save_imported_multi">
+        <item quantity="other">已导入 %1$d 个存档</item>
+    </plurals>
+    <string name="msg_save_exported">已导出 %1$s (%2$d KB)</string>
+    <string name="msg_save_deleted">已删除存档 %1$s</string>
+    <string name="err_save_zip_invalid">压缩包中未找到 SaveGameInfo，请选择有效的星露谷存档 .zip</string>
+    <string name="err_save_import_failed">导入存档包失败</string>
+    <string name="err_save_export_failed">导出存档包失败</string>
 </resources>

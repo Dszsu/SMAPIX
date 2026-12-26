@@ -77,6 +77,7 @@ internal static class ModMenuInputAdapter
     private static MethodInfo? _miDrawMouse;
     private static MethodInfo? _miPerformHoverAction;
     private static PropertyInfo? _piMouseCursorTransparency;
+    private static PropertyInfo? _piLoadingOverlayIsViewerOpen;
 
     // Runtime gesture & cursor state
     private static object? _lastLeafMenu;
@@ -145,6 +146,9 @@ internal static class ModMenuInputAdapter
         var tMenu = _svAssembly.GetType("StardewValley.Menus.IClickableMenu");
         _tTitleMenu = _svAssembly.GetType("StardewValley.Menus.TitleMenu");
         _tGameMenu = _svAssembly.GetType("StardewValley.Menus.GameMenu");
+        _piLoadingOverlayIsViewerOpen = _smapiAssembly
+            ?.GetType("StardewModdingAPI.Android.UI.LoadingOverlay")
+            ?.GetProperty("IsViewerOpen", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
         var tJoypad = _svAssembly.GetType("StardewValley.Mobile.VirtualJoypad");
         _tControlType = _svAssembly.GetType("StardewValley.Mobile.ControlType");
 
@@ -348,6 +352,17 @@ internal static class ModMenuInputAdapter
 
         try
         {
+            if (_piLoadingOverlayIsViewerOpen?.GetValue(null) is true)
+            {
+                if (_adapterActive)
+                {
+                    _adapterActive = false;
+                    _lastLeafMenu = null;
+                    ResetGestureState();
+                }
+                return;
+            }
+
             var leafMenu = ResolveTopLeafMenu();
             if (!IsModMenu(leafMenu))
             {
